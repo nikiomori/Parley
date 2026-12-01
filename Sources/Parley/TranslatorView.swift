@@ -14,6 +14,7 @@ enum Palette {
     static let card = Color(red: 0.086, green: 0.086, blue: 0.094)
     static let result = Color(red: 0.122, green: 0.122, blue: 0.133)
     static let pill = Color(red: 0.11, green: 0.11, blue: 0.118)
+    static let pillHover = Color(red: 0.17, green: 0.17, blue: 0.18)
     static let sub = Color(red: 0.6, green: 0.6, blue: 0.62)
     static let amber = Color(red: 1, green: 0.77, blue: 0.42)
     static let green = Color(red: 0.2, green: 0.78, blue: 0.35)
@@ -41,20 +42,54 @@ nonisolated struct ShelfShape: Shape {
     }
 }
 
+/// The panel's entrance: out of the notch (or in from the edge), as one motion.
+private struct Reveal: ViewModifier {
+    var shown: Bool
+    var docked: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        let still = shown || reduceMotion
+        content
+            .scaleEffect(x: still || docked ? 1 : 0.32, y: still || docked ? 1 : 0.12, anchor: .top)
+            .offset(x: still || !docked ? 0 : 48)
+            .blur(radius: still ? 0 : 6)
+            .opacity(shown ? 1 : 0)
+    }
+}
+
 struct Pill: ButtonStyle {
     var on = false
     var height: CGFloat = 36
 
     func makeBody(configuration: Configuration) -> some View {
+        PillBody(configuration: configuration, on: on, height: height)
+    }
+}
+
+/// Pill look with the states a button needs: hover, pressed, disabled.
+private struct PillBody: View {
+    let configuration: ButtonStyleConfiguration
+    let on: Bool
+    let height: CGFloat
+    @Environment(\.isEnabled) private var enabled
+    @State private var hovering = false
+
+    var body: some View {
+        let lit = hovering && enabled
         configuration.label
             .font(.system(size: 13, weight: .semibold))
             .lineLimit(1)
             .padding(.horizontal, 14)
             .frame(height: height)
-            .background(Capsule().fill(on ? Color.white : Palette.pill))
+            .background(Capsule().fill(on ? Color(white: lit ? 0.9 : 1) : (lit ? Palette.pillHover : Palette.pill)))
             .foregroundStyle(on ? Color.black : Color(white: 0.86))
             .contentShape(Capsule())
-            .opacity(configuration.isPressed ? 0.7 : 1)
+            .opacity(enabled ? 1 : 0.38)
+            .scaleEffect(configuration.isPressed ? 0.96 : 1)
+            .onHover { hovering = $0 }
+            .animation(.easeOut(duration: 0.12), value: lit)
+            .animation(.easeOut(duration: 0.08), value: configuration.isPressed)
     }
 }
 
@@ -63,6 +98,15 @@ struct TranslatorView: View {
     let actions: ShellActions
     @AppStorage(Pref.pasteToTranslate) private var pasteToTranslate = false
     @AppStorage(Pref.lockCodes) private var lockCodes = Pref.defaultLock
+    @State private var flash: String?
+
+    private func say(_ message: String) {
+        flash = message
+        Task {
+            try? await Task.sleep(for: .seconds(1.6))
+            if flash == message { flash = nil }
+        }
+    }
 
     var body: some View {
         let r = c.resolution
@@ -77,6 +121,7 @@ struct TranslatorView: View {
         .padding(.bottom, c.isDocked ? 16 : 18)
         .background(ShelfShape(docked: c.isDocked).fill(.black))
         .foregroundStyle(.white)
+        .modifier(Reveal(shown: c.revealed, docked: c.isDocked))
         .environment(\.colorScheme, .dark)
         .onHover(perform: actions.hoverChanged)
         .onChange(of: c.input) { c.keepLabel = false }
@@ -231,6 +276,7 @@ struct TranslatorView: View {
                         Text(pasteToTranslate ? "Pasting into this empty field translates right away." : "Markdown is kept, from headings to tables.")
                             .font(.system(size: 14)).foregroundStyle(Palette.sub)
                     }
+                    .padding(.leading, 5) // clear of the insertion point
                     .allowsHitTesting(false)
                 }
             }
@@ -286,7 +332,8 @@ struct TranslatorView: View {
     // MARK: Footer
 
     private var status: String {
-        switch c.phase {
+        if let flash { return flash }
+        return switch c.phase {
         case .idle: pasteToTranslate ? "paste-to-translate on" : "⌘↩ translates"
         case .streaming: "streaming · \(Route.load(c.useQuality ? .quality : .fast).provider.name.lowercased())"
         case .done: c.lastRoute + String(format: " · %.1f s", c.lastSeconds) + (c.formattingChanged ? " · formatting may have changed" : "")
@@ -315,8 +362,8 @@ struct TranslatorView: View {
             .frame(width: 0, height: 0).opacity(0).accessibilityHidden(true)
 
         let tools = HStack(spacing: 6) {
-            Button("Copy") { Clipboard.copyRich(c.output) }.buttonStyle(Pill(height: 40))
-            Button("Markdown") { Clipboard.copyPlain(c.output) }.buttonStyle(Pill(height: 40))
+            Button("Copy") { Clipboard.copyRich(c.output); say("copied") }.buttonStyle(Pill(height: 40))
+            Button("Markdown") { Clipboard.copyPlain(c.output); say("copied as markdown") }.buttonStyle(Pill(height: 40))
                 .keyboardShortcut("c", modifiers: [.command, .shift])
             Button("Replace", action: actions.replace).buttonStyle(Pill(height: 40))
                 .help("Replace the selection in the app you were using")

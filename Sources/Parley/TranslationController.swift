@@ -18,6 +18,8 @@ final class TranslationController {
     /// Set when the fix is entering this provider's key.
     var keyProvider: Provider?
     var isDocked = UserDefaults.standard.bool(forKey: Pref.docked)
+    /// Drives the panel's entrance and exit animation.
+    var revealed = false
     /// Bumped to move keyboard focus into the editor.
     var focusRequest = 0
     private(set) var lastRoute = ""

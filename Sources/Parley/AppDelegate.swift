@@ -10,6 +10,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var statusItem: NSStatusItem?
     private var settingsWindow: NSWindow?
     private var openedByHover = false
+    private var hideToken = 0
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         Pref.register()
@@ -91,20 +92,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let provider = Route.load(.fast).provider
         if provider.needsKey, Keychain.read(provider) == nil { controller.keyProvider = provider }
         layout()
-        let animate = !panel.isVisible && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        if animate { panel.alphaValue = 0 }
+        hideToken += 1 // a show cancels a pending hide
+        let entering = !panel.isVisible || !controller.revealed
+        if entering { controller.revealed = false }
         if byHover {
             panel.orderFrontRegardless()
         } else {
             panel.makeKeyAndOrderFront(nil)
             controller.focusRequest += 1
         }
-        if animate { NSAnimationContext.runAnimationGroup { $0.duration = 0.16; panel.animator().alphaValue = 1 } }
+        if entering {
+            DispatchQueue.main.async { [self] in
+                withAnimation(.spring(response: 0.34, dampingFraction: 0.82)) { controller.revealed = true }
+            }
+        }
     }
 
     private func hide() {
-        guard !controller.isDocked else { return }
-        panel.orderOut(nil)
+        guard !controller.isDocked, panel.isVisible else { return }
+        hideToken += 1
+        let token = hideToken
+        withAnimation(.easeIn(duration: 0.14)) { controller.revealed = false }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [self] in
+            if token == hideToken { panel.orderOut(nil) }
+        }
     }
 
     private func toggleShelf() {
@@ -179,7 +190,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     @objc func openSettings() {
         hide()
         if settingsWindow == nil {
-            let window = NSWindow(contentViewController: NSHostingController(rootView: SettingsView()))
+            let host = NSHostingController(rootView: SettingsView())
+            host.sizingOptions = .preferredContentSize // the window follows each tab's height
+            let window = NSWindow(contentViewController: host)
             window.title = "Parley Settings"
             window.styleMask = [.titled, .closable]
             window.isReleasedWhenClosed = false

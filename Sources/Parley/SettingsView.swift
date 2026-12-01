@@ -7,12 +7,13 @@ struct SettingsView: View {
 
     var body: some View {
         TabView(selection: $tab) {
-            GeneralSettings().tabItem { Label("General", systemImage: "gearshape") }.tag("general")
-            LanguageSettings().tabItem { Label("Languages", systemImage: "character.bubble") }.tag("languages")
-            ModelSettings().tabItem { Label("Model", systemImage: "sparkles") }.tag("model")
-            ShortcutSettings().tabItem { Label("Shortcuts", systemImage: "keyboard") }.tag("shortcuts")
+            // Each tab sets its own height so the window fits it, with no empty band.
+            GeneralSettings().frame(height: 176).tabItem { Label("General", systemImage: "gearshape") }.tag("general")
+            LanguageSettings().frame(height: 196).tabItem { Label("Languages", systemImage: "character.bubble") }.tag("languages")
+            ModelSettings().frame(height: 540).tabItem { Label("Model", systemImage: "sparkles") }.tag("model")
+            ShortcutSettings().frame(height: 300).tabItem { Label("Shortcuts", systemImage: "keyboard") }.tag("shortcuts")
         }
-        .frame(width: 580, height: 560)
+        .frame(width: 580)
     }
 }
 
@@ -61,7 +62,7 @@ private struct LanguageSettings: View {
             } header: {
                 Text("Language lock")
             } footer: {
-                Text("\(lock[0].displayName) goes to \(lock[1].displayName). Everything else goes to \(lock[0].displayName). The source label only decides when the text is too short to detect.")
+                Note("\(lock[0].displayName) goes to \(lock[1].displayName). Everything else goes to \(lock[0].displayName). The source label only decides when the text is too short to detect.")
             }
         }
         .formStyle(.grouped)
@@ -90,7 +91,7 @@ private struct ModelSettings: View {
             Section {
                 Toggle("If one fails, try the other", isOn: $fallback)
             } footer: {
-                Text("API keys stay in Keychain. Subscriptions run the vendor's own CLI with your plan; nothing is copied from it.")
+                Note("API keys stay in Keychain. Subscriptions run the vendor's own CLI with your plan; nothing is copied from it.")
             }
         }
         .formStyle(.grouped)
@@ -141,7 +142,7 @@ private struct RouteEditor: View {
             }
             if provider.acceptsKey {
                 HStack {
-                    SecureField(provider.needsKey ? "API key" : "API key (optional)", text: $key)
+                    SecureField(provider.needsKey ? "API key" : "API key (optional)", text: $key, prompt: Text("Paste your key"))
                     Button("Save") {
                         Keychain.save(key.trimmingCharacters(in: .whitespacesAndNewlines), for: provider)
                         note = "Saved in Keychain."
@@ -167,7 +168,7 @@ private struct RouteEditor: View {
                 }
             }
             if let text = note ?? provider.setup {
-                Text(text).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Note(text)
             }
         }
         .onAppear(perform: refresh)
@@ -216,5 +217,20 @@ private struct ShortcutSettings: View {
             }
         }
         .formStyle(.grouped)
+    }
+}
+
+/// A section footnote: secondary, leading, like System Settings.
+private struct Note: View {
+    let text: String
+    init(_ text: String) { self.text = text }
+
+    var body: some View {
+        Text(text)
+            .font(.callout)
+            .foregroundStyle(.secondary)
+            .multilineTextAlignment(.leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .fixedSize(horizontal: false, vertical: true)
     }
 }
