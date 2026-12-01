@@ -78,6 +78,8 @@ enum Engine {
             ]
             // A final chunk with token counts, for usage and cost. Only where the server accepts the option.
             if provider.asksForUsage { body["stream_options"] = ["include_usage": true] }
+            // Translation needs little reasoning; OpenRouter ignores this for models that don't reason.
+            if provider == .openRouter { body["reasoning"] = ["effort": "low"] }
             request.httpBody = try? JSONSerialization.data(withJSONObject: body)
             return events(request, provider: provider, parse: SSE.openAI)
 

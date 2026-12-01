@@ -98,7 +98,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         openedByHover = byHover
         panel.hasInteracted = false
         // First run: ask for the key up front instead of after the first Translate.
-        let provider = Route.load(.fast).provider
+        let provider = Route.load(controller.useQuality ? .quality : .fast).provider
         if provider.needsKey, Keychain.read(provider) == nil { controller.keyProvider = provider }
         if provider == .chatGPT, ChatGPTAccount.session == nil, controller.planNotice == nil { controller.planNotice = .signIn }
         layout()

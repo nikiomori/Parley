@@ -181,8 +181,12 @@ func liveProviders() async {
 }
 
 @Test func loopbackServerReceivesTheRedirect() async throws {
-    let server = try LoopbackServer()
+    // Holding 1455, as Codex's sign-in does, moves the server to the next port.
+    let busy = try await LoopbackServer.start()
+    defer { busy.stop() }
+    let server = try await LoopbackServer.start()
     defer { server.stop() }
+    #expect(server.port != busy.port)
     let url = URL(string: "http://127.0.0.1:\(server.port)/auth/callback?code=abc&state=s1&client_id=oaiapp_1&scope=openid")!
     async let callback = server.waitForCallback()
     try await Task.sleep(for: .milliseconds(200))

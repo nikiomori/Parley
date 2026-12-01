@@ -20,6 +20,8 @@ final class TranslationController {
     /// ChatGPT plan states the result card shows in place of a translation.
     enum PlanNotice: Equatable { case signIn, welcome, limit }
     var planNotice: PlanNotice?
+    /// The browser is open for Sign in with ChatGPT.
+    private(set) var signingIn = false
     var isDocked = UserDefaults.standard.bool(forKey: Pref.docked)
     /// Drives the panel's entrance and exit animation.
     var revealed = false
@@ -35,6 +37,9 @@ final class TranslationController {
     private(set) var cutOff = false
     /// Tokens and cost of the last finished translation.
     private(set) var lastUsage: UsageRecord?
+    /// The input as it was sent, and whether the Quality model was asked for.
+    private(set) var translatedInput = ""
+    private(set) var lastWasQuality = false
     @ObservationIgnored private var task: Task<Void, Never>?
     /// The engine: route, text, from, to. Replaced in tests.
     @ObservationIgnored var stream: (Route, String, String, String) -> AsyncThrowingStream<Piece, Error> = {
@@ -56,6 +61,9 @@ final class TranslationController {
 
     var canTranslate: Bool { !input.allSatisfy(\.isWhitespace) }
 
+    /// The translation on screen is of the text as it stands: copying comes next, not translating.
+    var isTranslated: Bool { phase == .done && input == translatedInput }
+
     func translate(quality: Bool? = nil) {
         guard canTranslate else { return }
         task?.cancel()
@@ -69,6 +77,8 @@ final class TranslationController {
 
         let resolved = resolution
         let text = input
+        translatedInput = text
+        lastWasQuality = useQuality
         let start = Date()
         output = ""
         formattingChanged = false
@@ -99,7 +109,7 @@ final class TranslationController {
                     continue
                 }
                 guard !Task.isCancelled else { return }
-                lastRoute = "\(resolved.from.rawValue) → \(resolved.to.rawValue) · \(route.model.isEmpty ? route.provider.name : route.model)"
+                lastRoute = route.model.isEmpty ? route.provider.name : route.model
                 lastSeconds = Date().timeIntervalSince(start)
                 formattingChanged = text.fenceCount != output.fenceCount
                 cutOff = limited
@@ -121,10 +131,22 @@ final class TranslationController {
         }
     }
 
+    /// From the key card: the slot that needed a key moves to Apple's on-device model, then translates.
+    func useAppleModel() {
+        let slot: Route.Slot = useQuality ? .quality : .fast
+        UserDefaults.standard.set(Provider.appleOnDevice.rawValue, forKey: Pref.provider(slot))
+        UserDefaults.standard.set("", forKey: Pref.model(slot))
+        keyProvider = nil
+        if canTranslate { translate() }
+    }
+
     /// Sign in with ChatGPT from the shelf, then translate what's waiting.
     func signInWithChatGPT() {
+        guard !signingIn else { return }
         planNotice = .signIn
+        signingIn = true
         Task {
+            defer { signingIn = false }
             do {
                 _ = try await ChatGPTAccount.signIn()
                 if PlanWelcome.needed {
@@ -135,6 +157,7 @@ final class TranslationController {
                     if canTranslate { translate() }
                 }
             } catch {
+                planNotice = nil // the card would hide the reason
                 phase = .failed(error.localizedDescription)
             }
         }

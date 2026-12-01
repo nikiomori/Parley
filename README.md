@@ -50,7 +50,7 @@
 
 | | Provider | What you need |
 | --- | --- | --- |
-| API key | OpenAI, Anthropic, Google Gemini, OpenRouter, Mistral, Groq, DeepSeek, xAI | A key from the provider. Settings › Model › Load models lists what your key can use. |
+| API key | OpenAI, Anthropic, Google Gemini, OpenRouter, Mistral, Groq, DeepSeek, xAI | A key from the provider. Settings › Model › Models › *Load from…* lists what your key can use. |
 | ChatGPT plan | OpenAI | **Continue with ChatGPT** in Settings or the shelf. Uses your Plus or Pro plan through OpenAI's [Sign in with ChatGPT](https://developers.openai.com/siwc/quickstart). |
 | On this Mac | Apple Intelligence | macOS 26 or later with Apple Intelligence on. Free, private, offline. The default Fast model when it's available, so Parley translates with no setup. |
 | Local server | Ollama, LM Studio, any OpenAI-compatible URL | The server running, with a model pulled. |

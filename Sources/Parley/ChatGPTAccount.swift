@@ -57,7 +57,7 @@ enum ChatGPTAccount {
         let verifier = randomToken(32)
         let challenge = base64url(Data(SHA256.hash(data: Data(verifier.utf8))))
         let state = randomToken(24), nonce = randomToken(24)
-        let server = try LoopbackServer()
+        let server = try await LoopbackServer.start()
         defer { server.stop() }
         let redirect = "http://127.0.0.1:\(server.port)\(callbackPath)"
 
@@ -267,7 +267,8 @@ enum PlanErrors {
         struct Body: Decodable { struct E: Decodable { var code: String?; var message: String? }; var error: E?; var detail: String? }
         let parsed = try? JSONDecoder().decode(Body.self, from: Data(body.utf8))
         let message = parsed?.error?.message ?? parsed?.detail ?? ""
-        return known(code: parsed?.error?.code, message: message) ?? .http(status, message)
+        // A bare 401 is an expired or revoked token: the stream refreshes once, then asks for sign-in.
+        return known(code: parsed?.error?.code, message: message) ?? (status == 401 ? .signInNeeded : .http(status, message))
     }
 }
 
@@ -275,33 +276,63 @@ enum PlanErrors {
 final class LoopbackServer {
     let port: UInt16
     private let listener: NWListener
+    private var starting: CheckedContinuation<Void, Error>?
     private var continuation: CheckedContinuation<[String: String], Error>?
+    /// A redirect that arrived before waitForCallback.
+    private var early: Result<[String: String], Error>?
 
-    init() throws {
+    private init(listener: NWListener, port: UInt16) {
+        self.listener = listener
+        self.port = port
+    }
+
+    /// Listens on the first free port. OpenAI's examples use 1455, which Codex's own sign-in also takes;
+    /// only the port may vary between sign-ins. A busy port shows only once the listener starts.
+    static func start() async throws -> LoopbackServer {
         var lastError: Error?
-        // OpenAI's examples use 1455; only the port may vary between sign-ins.
         for candidate in [UInt16(1455), 1456, 1457, 1458, 1459] {
+            let parameters = NWParameters.tcp
+            parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: candidate)!)
             do {
-                let parameters = NWParameters.tcp
-                parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: candidate)!)
-                listener = try NWListener(using: parameters)
-                port = candidate
-                return
+                let server = LoopbackServer(listener: try NWListener(using: parameters), port: candidate)
+                try await server.listen()
+                return server
             } catch { lastError = error }
         }
         throw lastError ?? EngineError.plan("Couldn't open a local port for sign-in.")
     }
 
-    func waitForCallback() async throws -> [String: String] {
-        try await withCheckedThrowingContinuation { continuation in
-            self.continuation = continuation
+    private func listen() async throws {
+        try await withCheckedThrowingContinuation { started in
+            starting = started
             listener.newConnectionHandler = { [weak self] connection in
                 MainActor.assumeIsolated { self?.handle(connection) }
             }
             listener.stateUpdateHandler = { [weak self] state in
-                if case .failed(let error) = state { MainActor.assumeIsolated { self?.finish(.failure(error)) } }
+                MainActor.assumeIsolated { self?.changed(state) }
             }
             listener.start(queue: .main)
+        }
+    }
+
+    private func changed(_ state: NWListener.State) {
+        switch state {
+        case .ready:
+            starting?.resume()
+            starting = nil
+        case .failed(let error), .waiting(let error):
+            guard let starting else { return finish(.failure(error)) }
+            self.starting = nil
+            listener.cancel()
+            starting.resume(throwing: error)
+        default: break
+        }
+    }
+
+    func waitForCallback() async throws -> [String: String] {
+        try await withCheckedThrowingContinuation { continuation in
+            if let early { return continuation.resume(with: early) }
+            self.continuation = continuation
             // Give up after five minutes, so an abandoned browser tab doesn't hold the port forever.
             DispatchQueue.main.asyncAfter(deadline: .now() + 300) { [weak self] in
                 self?.finish(.failure(EngineError.plan("Sign-in timed out. Try again.")))
@@ -330,7 +361,10 @@ final class LoopbackServer {
     }
 
     private func finish(_ result: Result<[String: String], Error>) {
-        guard let continuation else { return }
+        guard let continuation else {
+            if early == nil { early = result }
+            return
+        }
         self.continuation = nil
         continuation.resume(with: result)
     }

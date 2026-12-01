@@ -15,6 +15,13 @@ enum Palette {
     static let result = Color(red: 0.122, green: 0.122, blue: 0.133)
     static let pill = Color(red: 0.11, green: 0.11, blue: 0.118)
     static let pillHover = Color(red: 0.17, green: 0.17, blue: 0.18)
+    /// Buttons and fields on a card, a step lighter than the card itself.
+    static let raised = Color(red: 0.17, green: 0.17, blue: 0.18)
+    static let raisedHover = Color(red: 0.23, green: 0.23, blue: 0.24)
+    /// The chosen side of the Fast | Quality switch.
+    static let segment = Color(red: 0.33, green: 0.33, blue: 0.345)
+    /// Hairlines: the result bar, the divider before quick picks.
+    static let line = Color(red: 0.17, green: 0.17, blue: 0.18)
     static let sub = Color(red: 0.6, green: 0.6, blue: 0.62)
     static let amber = Color(red: 1, green: 0.77, blue: 0.42)
     static let green = Color(red: 0.2, green: 0.78, blue: 0.35)
@@ -62,9 +69,11 @@ private struct Reveal: ViewModifier {
 struct Pill: ButtonStyle {
     var on = false
     var height: CGFloat = 36
+    /// Lighter grey, for buttons that sit on a card rather than on the black panel.
+    var raised = false
 
     func makeBody(configuration: Configuration) -> some View {
-        PillBody(configuration: configuration, on: on, height: height)
+        PillBody(configuration: configuration, on: on, height: height, raised: raised)
     }
 }
 
@@ -73,17 +82,19 @@ private struct PillBody: View {
     let configuration: ButtonStyleConfiguration
     let on: Bool
     let height: CGFloat
+    let raised: Bool
     @Environment(\.isEnabled) private var enabled
     @State private var hovering = false
 
     var body: some View {
         let lit = hovering && enabled
+        let fill = raised ? (lit ? Palette.raisedHover : Palette.raised) : (lit ? Palette.pillHover : Palette.pill)
         configuration.label
             .font(.system(size: 13, weight: .semibold))
             .lineLimit(1)
             .padding(.horizontal, 14)
             .frame(height: height)
-            .background(Capsule().fill(on ? Color(white: lit ? 0.9 : 1) : (lit ? Palette.pillHover : Palette.pill)))
+            .background(Capsule().fill(on ? Color(white: lit ? 0.9 : 1) : fill))
             .foregroundStyle(on ? Color.black : Color(white: 0.86))
             .contentShape(Capsule())
             .opacity(enabled ? 1 : 0.38)
@@ -91,6 +102,42 @@ private struct PillBody: View {
             .onHover { hovering = $0 }
             .animation(.easeOut(duration: 0.12), value: lit)
             .animation(.easeOut(duration: 0.08), value: configuration.isPressed)
+    }
+}
+
+/// One side of a two-way switch inside a capsule track: Fast | Quality, or the locked language pair.
+struct Segment: ButtonStyle {
+    var on: Bool
+    var height: CGFloat = 26
+    /// The chosen side is white (a target language) rather than grey (a model).
+    var white = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        SegmentBody(configuration: configuration, on: on, height: height, white: white)
+    }
+}
+
+private struct SegmentBody: View {
+    let configuration: ButtonStyleConfiguration
+    let on: Bool
+    let height: CGFloat
+    let white: Bool
+    @State private var hovering = false
+
+    var body: some View {
+        let fill = on ? (white ? Color.white : Palette.segment) : (hovering ? Palette.pillHover : .clear)
+        configuration.label
+            .font(.system(size: white ? 13 : 12.5, weight: .semibold))
+            .lineLimit(1)
+            .padding(.horizontal, 13)
+            .frame(height: height)
+            .background(Capsule().fill(fill))
+            .foregroundStyle(on && white ? Color.black : (on || hovering ? Color.white : Palette.sub))
+            .contentShape(Capsule())
+            .scaleEffect(configuration.isPressed ? 0.96 : 1)
+            .onHover { hovering = $0 }
+            .animation(.easeOut(duration: 0.12), value: on)
+            .animation(.easeOut(duration: 0.12), value: hovering)
     }
 }
 
@@ -115,17 +162,24 @@ struct TranslatorView: View {
             header
             languages(r)
             cards(r)
-            footer
         }
         .padding(.horizontal, c.isDocked ? 16 : 18 + ShelfShape.ear)
         .padding(.top, c.isDocked ? 16 : (c.notchHeight > 0 ? 0 : 8))
         .padding(.bottom, c.isDocked ? 16 : 18)
+        .background(qualityShortcut)
         .background(ShelfShape(docked: c.isDocked).fill(.black))
         .foregroundStyle(.white)
         .modifier(Reveal(shown: c.revealed, docked: c.isDocked, from: c.revealFrom))
         .environment(\.colorScheme, .dark)
         .onHover(perform: actions.hoverChanged)
         .onChange(of: c.input) { c.keepLabel = false }
+    }
+
+    /// ⌥⌘↩ translates with the Quality model; it has no button of its own.
+    private var qualityShortcut: some View {
+        Button("") { c.translate(quality: true) }
+            .keyboardShortcut(.return, modifiers: [.command, .option])
+            .frame(width: 0, height: 0).opacity(0).accessibilityHidden(true)
     }
 
     // MARK: Header
@@ -139,16 +193,32 @@ struct TranslatorView: View {
                 .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(.white))
             Text("Parley").font(.system(size: 15, weight: .semibold))
             Spacer(minLength: c.isDocked ? 8 : 240) // keeps the camera housing clear
-            Button("Fast") { c.useQuality = false }.buttonStyle(Pill(on: !c.useQuality, height: 30))
-                .help(Route.load(.fast).label)
-            Button("Quality") { c.useQuality = true }.buttonStyle(Pill(on: c.useQuality, height: 30))
-                .help(Route.load(.quality).label)
+            modelSwitch
             iconButton(c.isDocked ? "menubar.arrow.up.rectangle" : "sidebar.right",
                        label: c.isDocked ? "Return to the notch" : "Dock to the side", action: actions.toggleDock)
             iconButton("slider.horizontal.3", label: "Settings", action: actions.openSettings)
         }
         // Beside a notch, the top row fills the notch's band, level with the menu bar.
         .frame(height: c.isDocked ? 32 : max(32, c.notchHeight))
+    }
+
+    /// Fast | Quality: grey, so the white fill is left for the target language and the next action.
+    private var modelSwitch: some View {
+        let height: CGFloat = c.isDocked ? 24 : 26
+        return HStack(spacing: 0) {
+            Button("Fast") { c.useQuality = false }
+                .buttonStyle(Segment(on: !c.useQuality, height: height))
+                .help(Route.load(.fast).label)
+                .accessibilityAddTraits(c.useQuality ? [] : .isSelected)
+            Button("Quality") { c.useQuality = true }
+                .buttonStyle(Segment(on: c.useQuality, height: height))
+                .help(Route.load(.quality).label)
+                .accessibilityAddTraits(c.useQuality ? .isSelected : [])
+        }
+        .padding(3)
+        .background(Capsule().fill(Palette.pill))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Model")
     }
 
     private func iconButton(_ symbol: String, label: String, action: @escaping () -> Void) -> some View {
@@ -168,11 +238,38 @@ struct TranslatorView: View {
     @ViewBuilder
     private func languages(_ r: LanguageResolver.Result) -> some View {
         if c.isDocked {
-            VStack(alignment: .leading, spacing: 8) { sourceMenu(r); targets(r) }
-                .frame(maxWidth: .infinity, alignment: .leading)
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 8) { rowLabel("From"); source(menu: r) }
+                HStack(spacing: 6) { rowLabel("To"); targets(r) }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
         } else {
-            HStack(spacing: 6) { sourceMenu(r); targets(r) }
-                .frame(maxWidth: .infinity, alignment: .leading)
+            HStack(spacing: 8) {
+                source(menu: r)
+                Image(systemName: "arrow.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(Palette.sub)
+                    .padding(.horizontal, 2)
+                targets(r)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private func rowLabel(_ text: String) -> some View {
+        Text(text).font(.system(size: 12, weight: .semibold)).foregroundStyle(Palette.sub)
+            .frame(width: 34, alignment: .leading)
+    }
+
+    /// The source pill, and when the text isn't in the labelled language, the way to keep the label.
+    private func source(menu r: LanguageResolver.Result) -> some View {
+        let mismatch = r.mismatch && !c.keepLabel && c.canTranslate
+        let treat = c.sourceLabel.map { label in
+            Button("Treat as \(label.displayName)") { c.keepLabel = true }
+                .buttonStyle(Pill())
+                .help("The text reads as \(r.from.displayName). Translate it as \(label.displayName) anyway.")
+        }
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) { sourceMenu(r); if mismatch { treat } }
+            VStack(alignment: .leading, spacing: 6) { sourceMenu(r); if mismatch { treat } }
         }
     }
 
@@ -195,11 +292,12 @@ struct TranslatorView: View {
                 if !detail.isEmpty {
                     Text(detail).font(.system(size: 12.5)).foregroundStyle(mismatch ? Palette.amber : Palette.sub)
                 }
+                Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold)).foregroundStyle(Palette.sub)
             }
-            .padding(.horizontal, 14)
+            .padding(.leading, 14).padding(.trailing, 12)
             .frame(height: 36)
             .background(Capsule().fill(Palette.pill))
-            .overlay(Capsule().strokeBorder(mismatch ? Palette.amber : .clear, lineWidth: 1.5))
+            .overlay(Capsule().strokeBorder(mismatch && !empty ? Palette.amber : .clear, lineWidth: 1.5))
             .contentShape(Capsule())
         }
         .menuStyle(.button)
@@ -209,26 +307,34 @@ struct TranslatorView: View {
         .accessibilityLabel("Source language: \(name) \(detail)")
     }
 
+    /// The locked pair as one joined control, then quick picks after a divider, then the rest in a menu.
     private func targets(_ r: LanguageResolver.Result) -> some View {
         _ = lockCodes // re-render when the lock changes in Settings
         let locked = Pref.lock
-        var shown = locked + (c.isDocked ? [] : Array(NLLanguage.common.filter { !locked.contains($0) }.prefix(3)))
-        if !shown.contains(r.to) { shown.append(r.to) }
-        let others = NLLanguage.common.filter { !shown.contains($0) }
+        var picks = c.isDocked ? [] : Array(NLLanguage.common.filter { !locked.contains($0) }.prefix(3))
+        if !locked.contains(r.to), !picks.contains(r.to) { picks.append(r.to) }
+        let others = NLLanguage.common.filter { !locked.contains($0) && !picks.contains($0) }
+        let choose = { (lang: NLLanguage) in c.manualTarget = lang == c.manualTarget ? nil : lang }
         return HStack(spacing: 6) {
-            Image(systemName: "arrow.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(Palette.sub)
-                .padding(.horizontal, 2)
-            ForEach(shown, id: \.self) { lang in
-                Button {
-                    c.manualTarget = lang == c.manualTarget ? nil : lang
-                } label: {
-                    HStack(spacing: 5) {
-                        if locked.contains(lang) { Image(systemName: "lock.fill").font(.system(size: 9, weight: .bold)) }
-                        Text(lang.displayName)
-                    }
+            HStack(spacing: 2) {
+                Image(systemName: "lock.fill").font(.system(size: 9, weight: .bold)).foregroundStyle(Palette.sub)
+                    .padding(.leading, 9).padding(.trailing, 3)
+                ForEach(locked, id: \.self) { lang in
+                    Button(lang.displayName) { choose(lang) }
+                        .buttonStyle(Segment(on: lang == r.to, height: 30, white: true))
+                        .accessibilityAddTraits(lang == r.to ? .isSelected : [])
                 }
-                .buttonStyle(Pill(on: lang == r.to))
-                .accessibilityAddTraits(lang == r.to ? .isSelected : [])
+            }
+            .padding(3)
+            .background(Capsule().fill(Palette.pill))
+            .help("Language lock: \(locked[0].displayName) and \(locked[1].displayName)")
+            if !picks.isEmpty {
+                Rectangle().fill(Palette.line).frame(width: 1, height: 20).padding(.horizontal, 2)
+                ForEach(picks, id: \.self) { lang in
+                    Button(lang.displayName) { choose(lang) }
+                        .buttonStyle(Pill(on: lang == r.to))
+                        .accessibilityAddTraits(lang == r.to ? .isSelected : [])
+                }
             }
             Menu {
                 ForEach(others, id: \.self) { lang in Button(lang.displayName) { c.manualTarget = lang } }
@@ -251,22 +357,15 @@ struct TranslatorView: View {
     private func cards(_ r: LanguageResolver.Result) -> some View {
         let layout = c.isDocked ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(spacing: 10))
         return layout {
-            source(r)
+            input
             result
         }
         .frame(maxHeight: .infinity)
     }
 
-    private func source(_ r: LanguageResolver.Result) -> some View {
+    /// The text to translate, with its Translate button.
+    private var input: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if r.mismatch, !c.keepLabel, let label = c.sourceLabel {
-                HStack(spacing: 8) {
-                    Text("Labelled \(label.displayName), reads as \(r.from.displayName). Sending it to \(r.to.displayName).")
-                        .font(.system(size: 12.5)).foregroundStyle(Palette.amber)
-                    Spacer(minLength: 4)
-                    Button("Keep \(label.displayName)") { c.keepLabel = true }.buttonStyle(Pill(height: 26))
-                }
-            }
             ZStack(alignment: .topLeading) {
                 MarkdownEditor(
                     text: $c.input, focusRequest: c.focusRequest,
@@ -282,10 +381,32 @@ struct TranslatorView: View {
                     .allowsHitTesting(false)
                 }
             }
+            HStack {
+                Spacer()
+                translateButton
+            }
         }
-        .padding(.horizontal, 18).padding(.vertical, 16)
+        .padding(.horizontal, 18).padding(.top, 16).padding(.bottom, 12)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Palette.card))
+    }
+
+    /// White when translating is the next step; grey once this text is translated (Copy leads then),
+    /// or while a key or sign-in is needed first.
+    private var translateButton: some View {
+        let streaming = c.phase == .streaming
+        let next = streaming || (c.canTranslate && !c.isTranslated && c.keyProvider == nil && c.planNotice == nil)
+        return Button {
+            streaming ? c.stop() : c.translate()
+        } label: {
+            HStack(spacing: 10) {
+                Text(streaming ? "Stop" : "Translate").font(.system(size: 14, weight: .semibold))
+                Text(streaming ? "esc" : "⌘↩").font(.system(size: 12, design: .monospaced)).opacity(0.6)
+            }
+        }
+        .buttonStyle(Pill(on: next, height: 36, raised: true))
+        .keyboardShortcut(.return, modifiers: .command)
+        .disabled(!c.canTranslate && !streaming)
     }
 
     @ViewBuilder
@@ -293,7 +414,8 @@ struct TranslatorView: View {
         if let notice = c.planNotice {
             PlanCard(notice: notice, c: c, otherProvider: actions.openSettings)
         } else if let provider = c.keyProvider {
-            KeyEntry(provider: provider, otherProvider: actions.openSettings) {
+            KeyEntry(provider: provider, slot: c.useQuality ? "Quality" : "Fast", otherProvider: actions.openSettings,
+                     useApple: AppleModel.isReady ? { c.useAppleModel() } : nil) {
                 c.keyProvider = nil
                 if c.canTranslate { c.translate() }
             }
@@ -302,7 +424,7 @@ struct TranslatorView: View {
                 Text(message).font(.system(size: 15, weight: .semibold)).fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: 6) {
                     Button("Retry") { c.translate() }.buttonStyle(Pill(on: true))
-                    Button("Change model", action: actions.openSettings).buttonStyle(Pill())
+                    Button("Change model", action: actions.openSettings).buttonStyle(Pill(raised: true))
                 }
             }
         } else if c.output.isEmpty && c.phase != .streaming {
@@ -317,11 +439,17 @@ struct TranslatorView: View {
         }
     }
 
+    /// The translation, and below it a bar with what it took and what to do with it.
     private var result: some View {
-        resultContent
-            .padding(.horizontal, 18).padding(.vertical, 16)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Palette.result))
+        let showsBar = c.planNotice == nil && c.keyProvider == nil && (c.phase == .streaming || !c.output.isEmpty)
+        return VStack(alignment: .leading, spacing: 10) {
+            resultContent
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            if showsBar { bar }
+        }
+        .padding(.horizontal, 18).padding(.top, 16).padding(.bottom, 12)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Palette.result))
     }
 
     private func shortcut(_ title: String, _ keys: String) -> some View {
@@ -337,116 +465,147 @@ struct TranslatorView: View {
         .font(.system(size: 13.5))
     }
 
-    // MARK: Footer
+    // MARK: Result bar
 
-    private var status: String {
-        if let flash { return flash }
+    /// What's happening, or what the last translation was: the model, then its time and cost.
+    /// Only the model name gives way when space runs short.
+    private var status: (lead: String, tail: String) {
+        if let flash { return (flash, "") }
         return switch c.phase {
-        case .idle: pasteToTranslate ? "paste-to-translate on" : "⌘↩ translates"
-        case .streaming: "streaming · \(Route.load(c.useQuality ? .quality : .fast).provider.name.lowercased())"
-        // The cut-off warning leads, so the one-line status never truncates it away.
-        case .done: (c.cutOff ? "cut off at the model's output limit · " : "") + c.lastRoute
-            + String(format: " · %.1f s", c.lastSeconds)
+        case .streaming: ("translating · \(Route.load(c.useQuality ? .quality : .fast).provider.name)", "")
+        case .done: (c.lastRoute, String(format: " · %.1f s", c.lastSeconds)
             + (c.lastUsage.flatMap { Pricing.cost($0).label }.map { " · \($0)" } ?? "")
-            + (c.formattingChanged ? " · formatting may have changed" : "")
-        case .stopped: "stopped"
-        case .failed: "not translated"
+            + (c.formattingChanged ? " · formatting may have changed" : ""))
+        case .stopped: ("stopped", "")
+        case .idle, .failed: ("", "")
         }
     }
 
-    private var footer: some View {
-        let streaming = c.phase == .streaming
-        let translate = Button {
-            streaming ? c.stop() : c.translate()
-        } label: {
-            HStack(spacing: 10) {
-                Text(streaming ? "Stop" : "Translate").font(.system(size: 14.5, weight: .semibold))
-                Text(streaming ? "esc" : "⌘↩").font(.system(size: 12, design: .monospaced)).opacity(0.6)
-            }
-            .frame(maxWidth: c.isDocked ? .infinity : nil)
-        }
-        .buttonStyle(Pill(on: c.canTranslate || streaming, height: 40))
-        .keyboardShortcut(.return, modifiers: .command)
-        .disabled(!c.canTranslate && !streaming)
-
-        let quality = Button("") { c.translate(quality: true) }
-            .keyboardShortcut(.return, modifiers: [.command, .option])
-            .frame(width: 0, height: 0).opacity(0).accessibilityHidden(true)
-
-        let tools = HStack(spacing: 6) {
-            Button("Copy") { Clipboard.copyRich(c.output); say("copied") }.buttonStyle(Pill(height: 40))
-            Button("Markdown") { Clipboard.copyPlain(c.output); say("copied as markdown") }.buttonStyle(Pill(height: 40))
-                .keyboardShortcut("c", modifiers: [.command, .shift])
-            Button("Replace", action: actions.replace).buttonStyle(Pill(height: 40))
-                .help("Replace the selection in the app you were using")
-        }
-        .disabled(c.output.isEmpty || streaming)
-
+    private var bar: some View {
+        let done = c.phase == .done
+        // OpenAI asks apps to show this whenever requests use the plan.
         let onPlan = Route.load(c.useQuality ? .quality : .fast).provider == .chatGPT && ChatGPTAccount.session != nil
-        let statusText = HStack(spacing: 10) {
-            // OpenAI asks apps to show this whenever requests use the plan.
-            if onPlan {
-                HStack(spacing: 6) {
-                    Text("Using ChatGPT plan").font(.system(size: 12, weight: .semibold))
-                    Link("Manage usage", destination: ChatGPTAccount.usageURL).font(.system(size: 12))
+        return VStack(alignment: .leading, spacing: 8) {
+            // On a line of its own, so a long status can't truncate it away.
+            if c.cutOff && done {
+                HStack(spacing: 8) {
+                    Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 11))
+                    Text("Cut off at the model's output limit.").font(.system(size: 12.5))
+                    Spacer(minLength: 4)
+                    if !c.lastWasQuality {
+                        Button("Retry with Quality") { c.translate(quality: true) }.buttonStyle(Pill(height: 26, raised: true))
+                    }
                 }
+                .foregroundStyle(Palette.amber)
             }
-            Text(status).font(.system(size: 12, design: .monospaced))
-                .foregroundStyle(c.cutOff && c.phase == .done && flash == nil ? Palette.amber : Palette.sub).lineLimit(1)
-                .help(c.phase == .done ? (c.lastUsage.flatMap(Pricing.breakdown) ?? "") : "")
+            Rectangle().fill(Palette.line).frame(height: 1)
+            HStack(spacing: 6) {
+                VStack(alignment: .leading, spacing: 2) {
+                    if onPlan {
+                        HStack(spacing: 6) {
+                            Text("Using ChatGPT plan").font(.system(size: 12, weight: .semibold))
+                            Link("Manage usage", destination: ChatGPTAccount.usageURL).font(.system(size: 12))
+                        }
+                    }
+                    let status = status
+                    // Docked, the bar is too narrow for one line: the model above, time and cost below.
+                    let layout = c.isDocked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2)) : AnyLayout(HStackLayout(spacing: 0))
+                    layout {
+                        Text(status.lead).lineLimit(1).truncationMode(.middle)
+                        if !status.tail.isEmpty {
+                            Text(c.isDocked ? String(status.tail.dropFirst(3)) : status.tail).lineLimit(1).fixedSize()
+                        }
+                    }
+                    .font(.system(size: 12, design: .monospaced)).foregroundStyle(Palette.sub)
+                    .help(done ? (c.lastUsage.flatMap(Pricing.breakdown) ?? "") : "")
+                }
+                Spacer(minLength: 8)
+                if !c.output.isEmpty && c.phase != .streaming { tools }
+            }
         }
+    }
 
-        return Group {
-            if c.isDocked {
-                VStack(alignment: .leading, spacing: 8) {
-                    statusText
-                    tools
-                    translate
-                }
-            } else {
-                HStack(spacing: 6) {
-                    statusText
-                    Spacer(minLength: 8)
-                    tools
-                    translate
-                }
+    /// Copy leads once the text is translated; Copy Markdown and Replace stay icons.
+    private var tools: some View {
+        HStack(spacing: 6) {
+            Button {
+                Clipboard.copyRich(c.output); say("copied")
+            } label: {
+                if c.isDocked { Image(systemName: "doc.on.doc") } else { Label("Copy", systemImage: "doc.on.doc") }
             }
+            .buttonStyle(Pill(on: c.isTranslated, height: 34, raised: true))
+            .help("Copy")
+            .accessibilityLabel("Copy")
+            toolIcon("number", label: "Copy Markdown (⌘⇧C)") { Clipboard.copyPlain(c.output); say("copied as markdown") }
+                .keyboardShortcut("c", modifiers: [.command, .shift])
+            toolIcon("arrow.left.arrow.right", label: "Replace the selection in the app you were using", action: actions.replace)
         }
-        .background(quality)
+    }
+
+    private func toolIcon(_ symbol: String, label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol).font(.system(size: 13, weight: .semibold))
+        }
+        .buttonStyle(Pill(height: 34, raised: true))
+        .help(label)
+        .accessibilityLabel(label)
     }
 }
 
 /// Shown where the translation would be when the chosen provider has no usable key.
 struct KeyEntry: View {
     var provider: Provider
+    var slot: String
     var otherProvider: () -> Void
+    /// Switches to Apple's model; nil where it isn't available.
+    var useApple: (() -> Void)?
     var onSaved: () -> Void
     @State private var key = ""
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Connect \(provider.name)").font(.system(size: 17, weight: .bold))
-            Text("Your own key, kept in Keychain. Text goes only to the model you pick.")
+            Text("\(slot) · \(provider.name)").font(.system(size: 12, weight: .semibold)).foregroundStyle(Palette.sub)
+            Text("Add your \(provider.name) key").font(.system(size: 17, weight: .bold))
+            Text("It stays in Keychain. Your text goes only to the model you pick.")
                 .font(.system(size: 13)).foregroundStyle(Palette.sub)
+                .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 8) {
                 SecureField("API key", text: $key)
                     .textFieldStyle(.plain)
                     .font(.system(size: 14, design: .monospaced))
                     .padding(.horizontal, 14)
                     .frame(height: 38)
-                    .background(Capsule().fill(Palette.pill))
+                    .background(Capsule().fill(Palette.raised))
                     .accessibilityLabel("\(provider.name) API key")
                     .onSubmit(save)
-                Button("Save", action: save).buttonStyle(Pill(on: !key.isEmpty, height: 38)).disabled(key.isEmpty)
+                Button("Save", action: save).buttonStyle(Pill(on: !key.isEmpty, height: 38, raised: true)).disabled(key.isEmpty)
             }
-            HStack(spacing: 14) {
-                if let url = provider.keyURL {
-                    Link("Get a key", destination: url).font(.system(size: 13))
+            if let url = provider.keyURL {
+                Link(destination: url) {
+                    Label("Get a key", systemImage: "arrow.up.right").labelStyle(TrailingIcon())
                 }
-                Button("Use a subscription or Apple's model instead", action: otherProvider)
-                    .buttonStyle(.plain).font(.system(size: 13)).foregroundStyle(Palette.sub)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(.white)
+            }
+            Spacer(minLength: 8)
+            Rectangle().fill(Palette.line).frame(height: 1)
+            if let useApple {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 12) { appleButton(useApple); appleNote }
+                    VStack(alignment: .leading, spacing: 6) { appleButton(useApple); appleNote }
+                }
+            } else {
+                Button("Choose another model", action: otherProvider).buttonStyle(Pill(height: 34, raised: true))
             }
         }
+    }
+
+    private func appleButton(_ action: @escaping () -> Void) -> some View {
+        Button("Use Apple's on-device model", action: action).buttonStyle(Pill(height: 34, raised: true))
+    }
+
+    private var appleNote: some View {
+        Text("Free, private, no key").font(.system(size: 12.5)).foregroundStyle(Palette.sub)
     }
 
     private func save() {
@@ -455,6 +614,16 @@ struct KeyEntry: View {
         Keychain.save(trimmed, for: provider)
         key = ""
         onSaved()
+    }
+}
+
+/// Text, then its icon: "Get a key ↗".
+private struct TrailingIcon: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 4) {
+            configuration.title
+            configuration.icon.font(.system(size: 10, weight: .bold))
+        }
     }
 }
 
@@ -474,8 +643,10 @@ struct PlanCard: View {
                 Text("Uses your ChatGPT Plus or Pro plan. Parley never sees your password.")
                     .font(.system(size: 13)).foregroundStyle(Palette.sub)
                 HStack(spacing: 8) {
-                    Button("Continue with ChatGPT", action: c.signInWithChatGPT).buttonStyle(Pill(on: true, height: 38))
-                    Button("Use another model", action: otherProvider).buttonStyle(Pill(height: 38))
+                    Button(c.signingIn ? "Waiting for the browser…" : "Continue with ChatGPT", action: c.signInWithChatGPT)
+                        .buttonStyle(Pill(on: !c.signingIn, height: 38))
+                        .disabled(c.signingIn)
+                    Button("Use another model", action: otherProvider).buttonStyle(Pill(height: 38, raised: true))
                 }
             case .welcome:
                 Text(PlanWelcome.title).font(.system(size: 17, weight: .bold))
@@ -491,7 +662,7 @@ struct PlanCard: View {
                     .font(.system(size: 13)).foregroundStyle(Palette.sub)
                 HStack(spacing: 8) {
                     Link(destination: ChatGPTAccount.usageURL) { Text("Manage usage") }.buttonStyle(Pill(on: true, height: 38))
-                    Button("Use another model", action: otherProvider).buttonStyle(Pill(height: 38))
+                    Button("Use another model", action: otherProvider).buttonStyle(Pill(height: 38, raised: true))
                 }
             }
         }

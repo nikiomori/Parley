@@ -86,10 +86,11 @@ nonisolated enum Provider: String, CaseIterable, Identifiable, Sendable {
     /// Starting points only; "Load models" asks the provider for its current list.
     var suggestedModels: [String] {
         switch self {
-        case .openRouter: ["google/gemini-3.8-flash", "anthropic/claude-sonnet-5.5", "anthropic/claude-haiku-5.5", "openai/gpt-6-luna"]
-        case .openAI: ["gpt-6-luna", "gpt-6.1-terra", "gpt-6.2-sol"]
+        // By Artificial Analysis' Intelligence Index against cost per task (Dec 2026).
+        case .openRouter: ["openai/gpt-6.1-terra", "openai/gpt-6.2-sol", "google/gemini-4-hydrogen", "anthropic/claude-haiku-5.5", "anthropic/claude-sonnet-5.5"]
+        case .openAI: ["gpt-6.1-terra", "gpt-6.2-sol", "gpt-6-luna"]
         case .anthropic: ["claude-sonnet-5-5", "claude-haiku-5-5", "claude-opus-5-5"]
-        case .gemini: ["gemini-3.8-flash", "gemini-3.5-flash-lite"]
+        case .gemini: ["gemini-4-carbon", "gemini-3.8-flash"]
         case .mistral: ["mistral-small-latest", "mistral-large-4-0"]
         case .groq: ["openai/gpt-oss-120b", "llama-3.3-70b-versatile"]
         case .deepSeek: ["deepseek-flash", "deepseek-v4-pro"]
@@ -116,8 +117,8 @@ nonisolated enum Provider: String, CaseIterable, Identifiable, Sendable {
 
     /// Models these suggestions used to offer, and what replaces each. Local models stay: they're installed.
     static let retiredModels = [
-        "google/gemini-2.5-flash": "google/gemini-3.8-flash", "anthropic/claude-sonnet-4.5": "anthropic/claude-sonnet-5.5",
-        "openai/gpt-5-mini": "openai/gpt-6-luna", "gpt-5-mini": "gpt-6-luna", "gpt-5": "gpt-6.2-sol",
+        "google/gemini-2.5-flash": "google/gemini-4-hydrogen", "anthropic/claude-sonnet-4.5": "anthropic/claude-sonnet-5.5",
+        "openai/gpt-5-mini": "openai/gpt-6.1-terra", "gpt-5-mini": "gpt-6.1-terra", "gpt-5": "gpt-6.2-sol",
         "gemini-2.5-flash": "gemini-3.8-flash", "gemini-2.5-pro": "gemini-3.8-flash",
         "mistral-large-latest": "mistral-large-4-0", "deepseek-chat": "deepseek-flash", "grok-3-mini": "grok-4.7",
     ]

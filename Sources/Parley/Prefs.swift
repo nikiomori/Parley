@@ -27,15 +27,16 @@ nonisolated enum Pref {
             lockCodes: defaultLock,
             provider(.fast): (apple ? Provider.appleOnDevice : .openRouter).rawValue,
             provider(.quality): Provider.openRouter.rawValue,
-            fastModel: apple ? "" : "google/gemini-3.8-flash",
-            qualityModel: "anthropic/claude-sonnet-5.5",
+            fastModel: apple ? "" : "openai/gpt-6.1-terra",
+            qualityModel: "openai/gpt-6.2-sol",
             fallback: true,
             docked: false,
         ])
-        // A model saved from an older list of suggestions moves to its successor.
-        for key in [fastModel, qualityModel] {
-            if let old = UserDefaults.standard.string(forKey: key), let new = Provider.retiredModels[old] {
-                UserDefaults.standard.set(new, forKey: key)
+        // A model saved from an older list of suggestions moves to its successor. Local models stay: they're installed.
+        for slot in [Route.Slot.fast, .quality] {
+            let route = Route.load(slot)
+            if route.provider.group != .local, let new = Provider.retiredModels[route.model] {
+                UserDefaults.standard.set(new, forKey: model(slot))
             }
         }
     }
