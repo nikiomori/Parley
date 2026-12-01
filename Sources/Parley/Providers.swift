@@ -99,7 +99,7 @@ nonisolated enum Provider: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
-    /// What to tell someone whose CLI is missing or signed out.
+    /// Setup notes shown under the provider in Settings, and when a local server isn't running.
     var setup: String? {
         switch self {
         case .chatGPT: "Uses your ChatGPT Plus or Pro plan. Usage counts toward your plan's limits, which you can manage in ChatGPT."

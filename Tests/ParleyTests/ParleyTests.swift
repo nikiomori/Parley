@@ -42,6 +42,9 @@ private let lock: [NLLanguage] = [.english, .french]
     #expect(throws: EngineError.api("Rate limited")) {
         try SSE.openAI(#"data: {"error":{"message":"Rate limited"}}"#)
     }
+    // A length stop is not a clean finish, and the text in the same chunk is kept.
+    #expect(try SSE.openAI(#"data: {"choices":[{"delta":{"content":" end"},"finish_reason":"length"}]}"#) == .cutOff(" end"))
+    #expect(try SSE.openAI(#"data: {"choices":[{"delta":{},"finish_reason":"stop"}]}"#) == .none)
     #expect(Engine.error(status: 401, body: "", provider: .openAI) == .badKey(.openAI))
     #expect(Engine.error(status: 500, body: #"{"error":{"message":"Down"}}"#, provider: .gemini) == .http(500, "Down"))
 }
@@ -51,6 +54,7 @@ private let lock: [NLLanguage] = [.english, .french]
     #expect(try SSE.anthropic(#"data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Hello"}}"#) == .text("Hello"))
     #expect(try SSE.anthropic(#"data: {"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"…"}}"#) == .none)
     #expect(try SSE.anthropic(#"data: {"type":"message_stop"}"#) == .done)
+    #expect(try SSE.anthropic(#"data: {"type":"message_delta","delta":{"stop_reason":"max_tokens"}}"#) == .cutOff(""))
     #expect(throws: EngineError.refused) {
         try SSE.anthropic(#"data: {"type":"message_delta","delta":{"stop_reason":"refusal"}}"#)
     }
@@ -71,6 +75,11 @@ private let lock: [NLLanguage] = [.english, .french]
     }
     #expect(throws: EngineError.planBusy) {
         try ChatGPTPlan.parse(#"data: {"type":"error","code":"subscription_sharing_usage_unavailable","message":"later"}"#)
+    }
+    #expect(try ChatGPTPlan.parse(#"data: {"type":"response.incomplete","response":{"incomplete_details":{"reason":"max_output_tokens"}}}"#) == .cutOff(""))
+    // An unknown code in a stream has no HTTP status: never "Error 0: …".
+    #expect(throws: EngineError.plan("Something new")) {
+        try ChatGPTPlan.parse(#"data: {"type":"error","code":"brand_new_code","message":"Something new"}"#)
     }
 }
 
@@ -108,6 +117,38 @@ private let lock: [NLLanguage] = [.english, .french]
     #expect(text.contains("Title\nSome bold text."))
     #expect(text.contains("•  one\n•  two"))
     #expect(text.contains("1. first"))
+    // Table rows stay rows: cells split by tabs, one row per line.
+    #expect(MarkdownRender.attributed("| A | B |\n|---|---|\n| 1 | 2 |\n\nAfter").string == "A\tB\n1\t2\nAfter")
+}
+
+@Test func cancelledTranslationNeverLeaksIntoTheNext() async {
+    let c = TranslationController()
+    c.input = "Bonjour tout le monde"
+    var calls = 0
+    c.stream = { _, _, _, _ in
+        calls += 1
+        let first = calls == 1
+        return AsyncThrowingStream { continuation in
+            // A cancelled stream still hands over what it had buffered.
+            if first { continuation.yield("old ") } else { continuation.yield("new"); continuation.finish() }
+        }
+    }
+    c.translate()
+    c.translate() // cancels the first before it has run
+    for _ in 0..<1000 where c.phase == .streaming { await Task.yield() }
+    #expect(c.output == "new")
+    #expect(c.phase == .done)
+}
+
+@Test func outputLimitKeepsTheTextAndFlagsIt() async {
+    let c = TranslationController()
+    c.input = "Bonjour tout le monde"
+    c.stream = { _, _, _, _ in
+        AsyncThrowingStream { $0.yield("Hello every"); $0.finish(throwing: EngineError.cutOff) }
+    }
+    c.translate()
+    for _ in 0..<1000 where c.phase == .streaming { await Task.yield() }
+    #expect(c.phase == .done && c.cutOff && c.output == "Hello every")
 }
 
 /// Real translations through providers that need no API key, each optionally with a model:

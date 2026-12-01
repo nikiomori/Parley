@@ -140,20 +140,25 @@ enum ChatGPTAccount {
 
     private static var refreshing: Task<Session, Error>?
 
-    /// A usable session, refreshed when the access token is about to expire. Refreshes are
-    /// serialized because each one rotates the refresh token.
+    /// A usable session, refreshed when the access token is about to expire.
     static func validSession() async throws -> Session {
         guard let current = session else { throw EngineError.signInNeeded }
         guard current.canUsePlan else { throw EngineError.planScopeMissing }
         if current.expiresAt.timeIntervalSinceNow > 60 { return current }
+        return try await refresh(current)
+    }
+
+    /// Every refresh goes through here: each one rotates the refresh token, so two at once would
+    /// reuse it and OpenAI would end the session. A caller that arrives mid-refresh shares its result.
+    static func refresh(_ current: Session) async throws -> Session {
         if let refreshing { return try await refreshing.value }
-        let task = Task { try await refresh(current) }
+        let task = Task { try await rotate(current) }
         refreshing = task
         defer { refreshing = nil }
         return try await task.value
     }
 
-    static func refresh(_ current: Session) async throws -> Session {
+    private static func rotate(_ current: Session) async throws -> Session {
         do {
             let tokens = try await tokenRequest([
                 "grant_type": "refresh_token", "client_id": current.clientID,
@@ -241,24 +246,28 @@ enum ChatGPTAccount {
 
 /// OpenAI's subscription-sharing error codes, mapped to what the user should do.
 enum PlanErrors {
-    static func map(code: String?, message: String) -> EngineError {
+    private static func known(code: String?, message: String) -> EngineError? {
         switch code {
         case "subscription_sharing_usage_limit_exceeded": .planLimit
         case "subscription_sharing_user_not_eligible": .plan("Your ChatGPT plan can't be used in other apps. Plan usage needs ChatGPT Plus or Pro.")
         case "subscription_sharing_usage_unavailable", "subscription_sharing_user_unavailable": .planBusy
         case "subscription_sharing_invalid_user": .signInNeeded
         case "subscription_sharing_unsupported_capability": .plan("ChatGPT plan usage doesn't support this request: \(message)")
-        default: .http(0, message.isEmpty ? (code ?? "ChatGPT plan request failed.") : message)
+        default: nil
         }
+    }
+
+    /// An error event inside a stream, which has no HTTP status to show.
+    static func map(code: String?, message: String) -> EngineError {
+        known(code: code, message: message) ?? .plan(message.isEmpty ? (code ?? "ChatGPT plan request failed.") : message)
     }
 
     /// Error bodies come as {"error":{"code","message"}} or, from direct admission, {"detail": "…"}.
     static func error(status: Int, body: String) -> EngineError {
         struct Body: Decodable { struct E: Decodable { var code: String?; var message: String? }; var error: E?; var detail: String? }
         let parsed = try? JSONDecoder().decode(Body.self, from: Data(body.utf8))
-        let mapped = map(code: parsed?.error?.code, message: parsed?.error?.message ?? parsed?.detail ?? "")
-        if case .http = mapped { return .http(status, parsed?.error?.message ?? parsed?.detail ?? "") }
-        return mapped
+        let message = parsed?.error?.message ?? parsed?.detail ?? ""
+        return known(code: parsed?.error?.code, message: message) ?? .http(status, message)
     }
 }
 
@@ -356,6 +365,8 @@ enum ChatGPTPlan {
         case "response.completed": return .done
         case "response.failed":
             throw PlanErrors.map(code: event.response?.error?.code, message: event.response?.error?.message ?? "")
+        case "response.incomplete" where event.response?.incomplete_details?["reason"] == "max_output_tokens":
+            return .cutOff("")
         case "response.incomplete":
             throw EngineError.plan("The translation stopped early (\(event.response?.incomplete_details?["reason"] ?? "incomplete")).")
         case "error":
@@ -394,6 +405,9 @@ enum ChatGPTPlan {
                                     switch try parse(line) {
                                     case .text(let piece): yielded = true; continuation.yield(piece)
                                     case .done: completed = true; break read
+                                    case .cutOff(let tail):
+                                        if !tail.isEmpty { continuation.yield(tail) }
+                                        failure = .cutOff; break read
                                     case .none: continue
                                     }
                                 }

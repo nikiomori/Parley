@@ -35,7 +35,7 @@ on-device model, or a local one.
 | --- | --- | --- |
 | API key | OpenAI, Anthropic, Google Gemini, OpenRouter, Mistral, Groq, DeepSeek, xAI | A key from the provider. Settings › Model › Load models lists what your key can use. |
 | ChatGPT plan | OpenAI | **Continue with ChatGPT** in Settings or the shelf. Uses your Plus or Pro plan through OpenAI's [Sign in with ChatGPT](https://developers.openai.com/siwc/quickstart). |
-| On this Mac | Apple Intelligence | macOS 26 or later with Apple Intelligence on. Free, private, offline. |
+| On this Mac | Apple Intelligence | macOS 26 or later with Apple Intelligence on. Free, private, offline. The default Fast model when it's available, so Parley translates with no setup. |
 | Local server | Ollama, LM Studio, any OpenAI-compatible URL | The server running, with a model pulled. |
 
 Only OpenAI lets a subscription be used from another app, through its official Sign in with
@@ -56,7 +56,7 @@ to start with a cloud model.
 
 ```sh
 swift run                 # run from the terminal while developing
-swift test                # language lock, stream parsers, CLI safety, Markdown renderer
+swift test                # language lock, stream parsers, cancel and cut-off, Markdown renderer
 PARLEY_LIVE=apple,ollama=qwen3:4b swift test --filter liveProviders  # real translations
 scripts/build-app.sh      # build/Parley.app, ad-hoc signed
 ```
@@ -76,7 +76,10 @@ download, sign with your Developer ID (`SIGN_IDENTITY="Developer ID Application:
 | Copy translation as Markdown | ⌘ ⇧ C |
 
 ⌥ ⇧ T and **Replace** read and write the selection in other apps, so macOS asks for Accessibility
-access the first time. Ad-hoc builds may need it granted again after each rebuild.
+access the first time. Apps that don't expose their selection to Accessibility, such as Chrome and
+Electron apps, get a ⌘C or ⌘V pressed for them, and the clipboard is put back afterwards. Ad-hoc
+builds may need access granted again after each rebuild. If another app already holds a shortcut
+(Alfred and the ChatGPT app both use ⌥ Space), Settings › Shortcuts marks it.
 
 ## Links for Shortcuts, Raycast and Alfred
 

@@ -31,10 +31,23 @@ final class TranslationController {
     private(set) var lastRoute = ""
     private(set) var lastSeconds = 0.0
     private(set) var formattingChanged = false
+    /// The model hit its output limit, so the translation ends early.
+    private(set) var cutOff = false
     @ObservationIgnored private var task: Task<Void, Never>?
+    /// The engine: route, text, from, to. Replaced in tests.
+    @ObservationIgnored var stream: (Route, String, String, String) -> AsyncThrowingStream<String, Error> = {
+        Engine.stream($0, text: $1, from: $2, to: $3)
+    }
+    /// Detection runs once per input, not on every render (renders follow each streamed piece).
+    @ObservationIgnored private var detection: (text: String, lock: [NLLanguage], language: NLLanguage?)?
 
     var resolution: LanguageResolver.Result {
-        LanguageResolver.resolve(input, label: sourceLabel, lock: Pref.lock, manualTarget: manualTarget, forceLabel: keepLabel)
+        let lock = Pref.lock
+        if detection?.text != input || detection?.lock != lock {
+            detection = (input, lock, LanguageResolver.detect(input, lock: lock))
+        }
+        return LanguageResolver.decide(detected: detection?.language, label: sourceLabel, lock: lock,
+                                       manualTarget: manualTarget, forceLabel: keepLabel)
     }
 
     var canTranslate: Bool { !input.allSatisfy(\.isWhitespace) }
@@ -55,26 +68,34 @@ final class TranslationController {
         let start = Date()
         output = ""
         formattingChanged = false
+        cutOff = false
         phase = .streaming
 
         task = Task {
             var firstError: Error?
             for route in routes {
+                var limited = false
                 do {
-                    for try await piece in Engine.stream(route, text: text, from: resolved.from.englishName, to: resolved.to.englishName) {
+                    for try await piece in stream(route, text, resolved.from.englishName, resolved.to.englishName) {
+                        // A cancelled stream still hands over what it buffered; keep it out of the next translation.
+                        guard !Task.isCancelled else { return }
                         output += piece
                     }
-                    guard !Task.isCancelled else { return }
-                    lastRoute = "\(resolved.from.rawValue) → \(resolved.to.rawValue) · \(route.model.isEmpty ? route.provider.name : route.model)"
-                    lastSeconds = Date().timeIntervalSince(start)
-                    formattingChanged = text.fenceCount != output.fenceCount
-                    phase = .done
-                    return
+                } catch EngineError.cutOff {
+                    limited = true
                 } catch {
                     guard !Task.isCancelled else { return }
                     firstError = firstError ?? error
                     if !output.isEmpty { break } // never splice two models' answers together
+                    continue
                 }
+                guard !Task.isCancelled else { return }
+                lastRoute = "\(resolved.from.rawValue) → \(resolved.to.rawValue) · \(route.model.isEmpty ? route.provider.name : route.model)"
+                lastSeconds = Date().timeIntervalSince(start)
+                formattingChanged = text.fenceCount != output.fenceCount
+                cutOff = limited
+                phase = .done
+                return
             }
             let engineError = firstError as? EngineError
             keyProvider = engineError?.keyProvider

@@ -52,14 +52,18 @@ final class HotKeys {
     static let shared = HotKeys()
     private var actions: [UInt32: () -> Void] = [:]
     private var installed = false
+    /// Shortcuts another app already holds (⌥Space is Alfred's and ChatGPT's default), by their keys
+    /// as Settings shows them, so the UI can say so instead of the shortcut silently doing nothing.
+    private(set) var taken: Set<String> = []
 
-    func register(keyCode: Int, modifiers: Int, action: @escaping () -> Void) {
+    func register(_ keys: String, keyCode: Int, modifiers: Int, action: @escaping () -> Void) {
         installIfNeeded()
         let id = UInt32(actions.count + 1)
         actions[id] = action
         var ref: EventHotKeyRef?
-        RegisterEventHotKey(UInt32(keyCode), UInt32(modifiers), EventHotKeyID(signature: 0x50_52_4C_59, id: id),
-                            GetApplicationEventTarget(), 0, &ref)
+        let status = RegisterEventHotKey(UInt32(keyCode), UInt32(modifiers), EventHotKeyID(signature: 0x50_52_4C_59, id: id),
+                                         GetApplicationEventTarget(), 0, &ref)
+        if status != noErr { taken.insert(keys) }
     }
 
     private func installIfNeeded() {
@@ -101,5 +105,58 @@ enum Accessibility {
     static func replaceSelection(with text: String) -> Bool {
         guard let element = focusedElement() else { return false }
         return AXUIElementSetAttributeValue(element, kAXSelectedTextAttribute as CFString, text as CFString) == .success
+    }
+
+    // Chrome, Electron apps (Slack, VS Code, Discord) and many web fields don't expose the selection
+    // to Accessibility. For those, Parley presses ⌘C or ⌘V for you and then puts the clipboard back.
+
+    /// Copies the frontmost app's selection with ⌘C. nil if nothing was copied.
+    static func copySelection() async -> String? {
+        let pasteboard = NSPasteboard.general
+        let saved = snapshot(pasteboard)
+        let before = pasteboard.changeCount
+        press(kVK_ANSI_C)
+        // ponytail: fixed wait for the app to answer ⌘C; slow apps may need longer.
+        for _ in 0..<10 where pasteboard.changeCount == before { try? await Task.sleep(for: .milliseconds(30)) }
+        guard pasteboard.changeCount != before else { return nil }
+        let text = pasteboard.string(forType: .string)
+        restore(saved, to: pasteboard)
+        return text
+    }
+
+    /// Pastes text into the frontmost app with ⌘V. The shelf must not be key, or the paste lands in Parley.
+    static func paste(_ text: String) async {
+        let pasteboard = NSPasteboard.general
+        let saved = snapshot(pasteboard)
+        pasteboard.clearContents()
+        pasteboard.setString(text, forType: .string)
+        press(kVK_ANSI_V)
+        // The target reads the clipboard after it handles the key; give it time before restoring.
+        try? await Task.sleep(for: .milliseconds(400))
+        restore(saved, to: pasteboard)
+    }
+
+    private static func press(_ key: Int) {
+        let source = CGEventSource(stateID: .combinedSessionState)
+        for down in [true, false] {
+            let event = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(key), keyDown: down)
+            event?.flags = .maskCommand // only ⌘, even while ⌥⇧ of the shortcut are still held
+            event?.post(tap: .cghidEventTap)
+        }
+    }
+
+    private static func snapshot(_ pasteboard: NSPasteboard) -> [[NSPasteboard.PasteboardType: Data]] {
+        (pasteboard.pasteboardItems ?? []).map { item in
+            Dictionary(item.types.compactMap { type in item.data(forType: type).map { (type, $0) } }, uniquingKeysWith: { a, _ in a })
+        }
+    }
+
+    private static func restore(_ saved: [[NSPasteboard.PasteboardType: Data]], to pasteboard: NSPasteboard) {
+        pasteboard.clearContents()
+        pasteboard.writeObjects(saved.map { types in
+            let item = NSPasteboardItem()
+            for (type, data) in types { item.setData(data, forType: type) }
+            return item
+        })
     }
 }

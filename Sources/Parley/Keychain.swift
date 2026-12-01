@@ -2,44 +2,42 @@ import Foundation
 import Security
 
 /// One generic password per provider, keyed by the provider's raw value, plus the ChatGPT session.
+/// Reads are cached in memory: the UI asks on every render, and each Keychain query is a round trip
+/// to securityd (and a permission prompt on ad-hoc builds).
+/// ponytail: edits made in Keychain Access show up after a relaunch.
 enum Keychain {
+    private static var cache: [String: Data?] = [:]
+
+    private static func query(_ account: String) -> [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "Parley", kSecAttrAccount as String: account]
+    }
+
     static func readData(account: String) -> Data? {
-        var query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "Parley", kSecAttrAccount as String: account]
+        if let cached = cache[account] { return cached }
+        var query = query(account)
         query[kSecReturnData as String] = true
         var out: CFTypeRef?
-        return SecItemCopyMatching(query as CFDictionary, &out) == errSecSuccess ? out as? Data : nil
+        let data = SecItemCopyMatching(query as CFDictionary, &out) == errSecSuccess ? out as? Data : nil
+        cache[account] = .some(data) // a miss is cached too
+        return data
     }
 
     /// nil deletes the entry.
     static func saveData(_ data: Data?, account: String) {
-        let base: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "Parley", kSecAttrAccount as String: account]
-        SecItemDelete(base as CFDictionary)
+        cache[account] = .some(data)
+        SecItemDelete(query(account) as CFDictionary)
         guard let data else { return }
-        var item = base
+        var item = query(account)
         item[kSecValueData as String] = data
         SecItemAdd(item as CFDictionary, nil)
     }
 
-    private static func base(_ provider: Provider) -> [String: Any] {
-        [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "Parley", kSecAttrAccount as String: provider.rawValue]
-    }
-
     static func read(_ provider: Provider) -> String? {
-        var query = base(provider)
-        query[kSecReturnData as String] = true
-        var out: CFTypeRef?
-        guard SecItemCopyMatching(query as CFDictionary, &out) == errSecSuccess,
-              let data = out as? Data, let key = String(data: data, encoding: .utf8), !key.isEmpty
-        else { return nil }
-        return key
+        readData(account: provider.rawValue).flatMap { String(data: $0, encoding: .utf8) }.flatMap { $0.isEmpty ? nil : $0 }
     }
 
     /// An empty key deletes the stored one.
     static func save(_ key: String, for provider: Provider) {
-        SecItemDelete(base(provider) as CFDictionary)
-        guard !key.isEmpty else { return }
-        var item = base(provider)
-        item[kSecValueData as String] = Data(key.utf8)
-        SecItemAdd(item as CFDictionary, nil)
+        saveData(key.isEmpty ? nil : Data(key.utf8), account: provider.rawValue)
     }
 }

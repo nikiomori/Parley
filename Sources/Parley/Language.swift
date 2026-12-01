@@ -33,8 +33,12 @@ enum LanguageResolver {
         _ text: String, label: NLLanguage?, lock: [NLLanguage],
         manualTarget: NLLanguage? = nil, forceLabel: Bool = false
     ) -> Result {
-        // Hints act almost as a constraint (German scores as English when hinted EN/FR),
-        // so they only break ties for text too short to tell, like "Merci" or "OK".
+        decide(detected: detect(text, lock: lock), label: label, lock: lock, manualTarget: manualTarget, forceLabel: forceLabel)
+    }
+
+    /// Hints act almost as a constraint (German scores as English when hinted EN/FR),
+    /// so they only break ties for text too short to tell, like "Merci" or "OK".
+    static func detect(_ text: String, lock: [NLLanguage]) -> NLLanguage? {
         func detect(hinted: Bool) -> NLLanguage? {
             let recognizer = NLLanguageRecognizer()
             if hinted {
@@ -44,8 +48,13 @@ enum LanguageResolver {
             let best = recognizer.languageHypotheses(withMaximum: 1).first
             return (best?.value ?? 0) >= 0.5 ? best?.key : nil
         }
-        let detected = detect(hinted: false) ?? detect(hinted: true)
+        return detect(hinted: false) ?? detect(hinted: true)
+    }
 
+    static func decide(
+        detected: NLLanguage?, label: NLLanguage?, lock: [NLLanguage],
+        manualTarget: NLLanguage?, forceLabel: Bool
+    ) -> Result {
         let from = forceLabel ? (label ?? detected ?? lock[0]) : (detected ?? label ?? lock[0])
         let byLock = from == lock[0] ? lock[1] : lock[0]
         let to = (manualTarget == nil || manualTarget == from) ? byLock : manualTarget!

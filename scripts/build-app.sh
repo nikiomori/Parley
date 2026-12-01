@@ -36,6 +36,9 @@ cat > "$APP/Contents/Info.plist" <<EOF
     <key>CFBundleURLName</key><string>$BUNDLE_ID</string>
     <key>CFBundleURLSchemes</key><array><string>parley</string></array>
   </dict></array>
+  <!-- Plain http:// stays allowed for servers on your network (.local and bare host names); IPs and localhost already are. -->
+  <key>NSAppTransportSecurity</key>
+  <dict><key>NSAllowsLocalNetworking</key><true/></dict>
   <key>NSHumanReadableCopyright</key><string>MIT License</string>
 </dict>
 </plist>

@@ -140,6 +140,14 @@ private struct RouteEditor: View {
     }
 
     private var provider: Provider { Provider(rawValue: providerID) ?? .openRouter }
+
+    /// App Transport Security allows http:// only to local hosts (see NSAllowsLocalNetworking in build-app.sh).
+    static func blockedByTransportSecurity(_ baseURL: String) -> Bool {
+        guard let url = URL(string: baseURL), url.scheme == "http", let host = url.host() else { return false }
+        let local = host == "localhost" || host.hasSuffix(".local") || !host.contains(".")
+            || host.allSatisfy { $0.isHexDigit || $0 == "." || $0 == ":" } // an IPv4 or IPv6 address
+        return !local
+    }
     private var choosesModel: Bool {
         if case .apple = provider.wire { return false }
         return true
@@ -162,6 +170,9 @@ private struct RouteEditor: View {
 
             if provider == .custom {
                 TextField("Base URL", text: $customBaseURL, prompt: Text("http://localhost:8080/v1"))
+                if Self.blockedByTransportSecurity(customBaseURL) {
+                    Note("macOS blocks plain http:// to servers on the internet. Use https://, or a server on your network (localhost, a .local name or an IP address).")
+                }
             }
             if provider.acceptsKey {
                 HStack {
@@ -273,7 +284,17 @@ private struct ShortcutSettings: View {
     var body: some View {
         Form {
             ForEach(rows, id: \.0) { row in
-                LabeledContent(row.0) { Text(row.1).font(.system(.body, design: .monospaced)) }
+                LabeledContent(row.0) {
+                    HStack {
+                        if HotKeys.shared.taken.contains(row.1) {
+                            Text("Taken by another app").foregroundStyle(.orange)
+                        }
+                        Text(row.1).font(.system(.body, design: .monospaced))
+                    }
+                }
+            }
+            if !HotKeys.shared.taken.isEmpty {
+                Note("Another app already uses a shortcut marked here. Change it in that app, or open Parley from the menu bar icon or the notch.")
             }
         }
         .formStyle(.grouped)

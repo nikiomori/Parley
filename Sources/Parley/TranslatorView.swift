@@ -328,7 +328,11 @@ struct TranslatorView: View {
         HStack {
             Text(title).foregroundStyle(Palette.sub)
             Spacer()
+            if HotKeys.shared.taken.contains(keys) {
+                Text("taken by another app").font(.system(size: 12)).foregroundStyle(Palette.amber)
+            }
             Text(keys).font(.system(size: 13, design: .monospaced))
+                .strikethrough(HotKeys.shared.taken.contains(keys), color: Palette.amber)
         }
         .font(.system(size: 13.5))
     }
@@ -340,7 +344,9 @@ struct TranslatorView: View {
         return switch c.phase {
         case .idle: pasteToTranslate ? "paste-to-translate on" : "⌘↩ translates"
         case .streaming: "streaming · \(Route.load(c.useQuality ? .quality : .fast).provider.name.lowercased())"
-        case .done: c.lastRoute + String(format: " · %.1f s", c.lastSeconds) + (c.formattingChanged ? " · formatting may have changed" : "")
+        // The cut-off warning leads, so the one-line status never truncates it away.
+        case .done: (c.cutOff ? "cut off at the model's output limit · " : "") + c.lastRoute
+            + String(format: " · %.1f s", c.lastSeconds) + (c.formattingChanged ? " · formatting may have changed" : "")
         case .stopped: "stopped"
         case .failed: "not translated"
         }
@@ -383,7 +389,8 @@ struct TranslatorView: View {
                     Link("Manage usage", destination: ChatGPTAccount.usageURL).font(.system(size: 12))
                 }
             }
-            Text(status).font(.system(size: 12, design: .monospaced)).foregroundStyle(Palette.sub).lineLimit(1)
+            Text(status).font(.system(size: 12, design: .monospaced))
+                .foregroundStyle(c.cutOff && c.phase == .done && flash == nil ? Palette.amber : Palette.sub).lineLimit(1)
         }
 
         return Group {

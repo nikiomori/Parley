@@ -15,14 +15,17 @@ nonisolated enum Pref {
     static let docked = "docked"
     static let settingsTab = "settingsTab"
 
-    static func register() {
+    @MainActor static func register() {
+        // Translates with no setup at all when Apple's model is ready. Someone who already saved an
+        // OpenRouter key keeps OpenRouter, the earlier default.
+        let apple = AppleModel.isReady && Keychain.read(.openRouter) == nil
         UserDefaults.standard.register(defaults: [
             pasteToTranslate: false,
             notchHover: true,
             lockCodes: defaultLock,
-            provider(.fast): Provider.openRouter.rawValue,
+            provider(.fast): (apple ? Provider.appleOnDevice : .openRouter).rawValue,
             provider(.quality): Provider.openRouter.rawValue,
-            fastModel: "google/gemini-2.5-flash",
+            fastModel: apple ? "" : "google/gemini-2.5-flash",
             qualityModel: "anthropic/claude-sonnet-4.5",
             fallback: true,
             docked: false,

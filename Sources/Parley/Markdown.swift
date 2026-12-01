@@ -70,6 +70,11 @@ enum MarkdownRender {
         paragraph.paragraphSpacing = 6
         paragraph.lineHeightMultiple = 1.1
         let base: [NSAttributedString.Key: Any] = [.font: MarkdownStyle.body, .foregroundColor: ink, .paragraphStyle: paragraph]
+        // Table rows are one line, cells split by tabs: they line up here and paste into Numbers or Pages as columns.
+        // ponytail: fixed-width columns; a long cell pushes the rest of its row along.
+        let tableParagraph = paragraph.mutableCopy() as! NSMutableParagraphStyle
+        tableParagraph.tabStops = []
+        tableParagraph.defaultTabInterval = 140
 
         let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .full, failurePolicy: .returnPartiallyParsedIfPossible)
         guard let parsed = try? AttributedString(markdown: markdown, options: options) else {
@@ -78,15 +83,26 @@ enum MarkdownRender {
 
         let out = NSMutableAttributedString()
         var lastBlock: Int?
+        var lastRow: Int?
         for run in parsed.runs {
             var attrs = base
             var font = MarkdownStyle.body
             var prefix = ""
             let components = run.presentationIntent?.components ?? []
             let block = components.first?.identity
+            var cell: Int?
+            var row: Int?
 
             for component in components {
                 switch component.kind {
+                case .tableCell(let column):
+                    cell = column
+                    attrs[.paragraphStyle] = tableParagraph
+                case .tableHeaderRow:
+                    row = component.identity
+                    font = NSFontManager.shared.convert(font, toHaveTrait: .boldFontMask)
+                case .tableRow:
+                    row = component.identity
                 case .header(let level):
                     font = .systemFont(ofSize: level == 1 ? 21 : level == 2 ? 19 : 17, weight: .bold)
                 case .codeBlock:
@@ -99,7 +115,12 @@ enum MarkdownRender {
                 }
             }
             if block != lastBlock {
-                if lastBlock != nil { out.append(NSAttributedString(string: "\n", attributes: base)) }
+                if let cell, cell > 0, row == lastRow {
+                    out.append(NSAttributedString(string: "\t", attributes: attrs))
+                } else if lastBlock != nil {
+                    out.append(NSAttributedString(string: "\n", attributes: base))
+                }
+                lastRow = row
                 let lists = components.filter { if case .orderedList = $0.kind { true } else if case .unorderedList = $0.kind { true } else { false } }
                 if let item = components.first(where: { if case .listItem = $0.kind { true } else { false } }),
                    case .listItem(let ordinal) = item.kind {

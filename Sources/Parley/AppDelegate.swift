@@ -32,8 +32,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
         setUpStatusItem()
         setUpNotchHover()
-        HotKeys.shared.register(keyCode: kVK_Space, modifiers: optionKey) { [unowned self] in toggleShelf() }
-        HotKeys.shared.register(keyCode: kVK_ANSI_T, modifiers: optionKey | shiftKey) { [unowned self] in translateSelection() }
+        HotKeys.shared.register("⌥ Space", keyCode: kVK_Space, modifiers: optionKey) { [unowned self] in toggleShelf() }
+        HotKeys.shared.register("⌥ ⇧ T", keyCode: kVK_ANSI_T, modifiers: optionKey | shiftKey) { [unowned self] in translateSelection() }
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.layout() }
         }
@@ -65,7 +65,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     // MARK: Showing
 
-    private static var screen: NSScreen? { NSScreen.screens.first { $0.safeAreaInsets.top > 0 } ?? NSScreen.main }
+    /// The screen you're working on: the one with the pointer. On a notched screen the shelf grows from
+    /// the notch; on others it hangs from the menu bar.
+    private static var screen: NSScreen? {
+        NSScreen.screens.first { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) } ?? NSScreen.main
+    }
 
     private func layout() {
         guard let screen = Self.screen else { return }
@@ -161,12 +165,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     /// Opens the shelf when the pointer reaches the notch. Watches pointer moves instead of putting a
     /// window over the notch, so nothing is drawn there; mouse monitors need no permission.
     private func setUpNotchHover() {
-        guard let screen = Self.screen, Self.notchRect(screen) != nil else { return }
+        // Installed even when no notched screen is attached yet: a lid opened later brings one.
         let check: () -> Void = { [weak self] in
-            guard let self, UserDefaults.standard.bool(forKey: Pref.notchHover), !panel.isVisible,
-                  let screen = Self.screen, let notch = Self.notchRect(screen) else { return }
+            guard let self, UserDefaults.standard.bool(forKey: Pref.notchHover), !panel.isVisible else { return }
+            let pointer = NSEvent.mouseLocation
             // The pointer stops at the top edge, which NSRect.contains leaves out.
-            if notch.insetBy(dx: 0, dy: -1).contains(NSEvent.mouseLocation) { show(byHover: true) }
+            if NSScreen.screens.contains(where: { Self.notchRect($0)?.insetBy(dx: 0, dy: -1).contains(pointer) ?? false }) {
+                show(byHover: true)
+            }
         }
         if let global = NSEvent.addGlobalMonitorForEvents(matching: .mouseMoved, handler: { _ in MainActor.assumeIsolated(check) }) {
             mouseMonitors.append(global)
@@ -239,20 +245,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func translateSelection() {
         guard Accessibility.isTrusted(prompt: true) else { return }
-        guard let text = Accessibility.selectedText(), !text.allSatisfy(\.isWhitespace) else { return NSSound.beep() }
-        controller.input = text
-        show()
-        controller.translate()
+        Task {
+            var text = Accessibility.selectedText() ?? ""
+            // ⌘C would reach the shelf, not the other app, while the shelf has the keyboard.
+            if text.isEmpty, !panel.isKeyWindow { text = await Accessibility.copySelection() ?? "" }
+            guard !text.allSatisfy(\.isWhitespace) else { return NSSound.beep() }
+            controller.input = text
+            show()
+            controller.translate()
+        }
     }
 
     private func replaceSelection() {
         let text = controller.output
         guard !text.isEmpty else { return }
-        if Accessibility.isTrusted(prompt: true), Accessibility.replaceSelection(with: text) {
-            hide()
-        } else {
+        guard Accessibility.isTrusted(prompt: true) else {
             Clipboard.copyPlain(text) // the user can still paste it themselves
-            NSSound.beep()
+            return NSSound.beep()
+        }
+        if Accessibility.replaceSelection(with: text) { return hide() }
+        // The app doesn't take text through Accessibility: paste with ⌘V. The panel leaves the screen first,
+        // so the keyboard goes back to the app (the dock returns afterwards).
+        let docked = controller.isDocked
+        if docked { panel.orderOut(nil) } else { hide() }
+        Task {
+            try? await Task.sleep(for: .milliseconds(200)) // past hide()'s 0.15 s exit
+            await Accessibility.paste(text)
+            if docked { panel.orderFrontRegardless() }
         }
     }
 }
