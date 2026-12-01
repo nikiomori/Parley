@@ -133,6 +133,13 @@ final class TranslationController {
         }
     }
 
+    /// First run: ask for the key or the sign-in up front instead of after the first Translate.
+    func askForSetup() {
+        let provider = Route.load(useQuality ? .quality : .fast).provider
+        if provider.needsKey, Keychain.read(provider) == nil { keyProvider = provider }
+        if provider == .chatGPT, ChatGPTAccount.session == nil, planNotice == nil { planNotice = .signIn }
+    }
+
     /// From the key card: the slot that needed a key moves to Apple's on-device model, then translates.
     func useAppleModel() {
         let slot: Route.Slot = useQuality ? .quality : .fast

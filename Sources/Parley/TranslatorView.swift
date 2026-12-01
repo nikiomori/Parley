@@ -181,6 +181,13 @@ private struct CodeBody: View {
     }
 }
 
+/// The header's controls: sized for a pointer on the Mac, for a finger on iPad.
+#if os(macOS)
+private let headerButton: CGFloat = 30, segmentHeight: CGFloat = 26
+#else
+private let headerButton: CGFloat = 40, segmentHeight: CGFloat = 36
+#endif
+
 /// One side of Fast | Quality. The white thumb slides between the sides.
 private struct Segment: ButtonStyle {
     var on: Bool
@@ -199,7 +206,7 @@ private struct SegmentBody: View {
             .font(.system(size: 12.5, weight: .semibold))
             .lineLimit(1)
             .padding(.horizontal, 13)
-            .frame(height: 26)
+            .frame(height: segmentHeight)
             .background {
                 if style.on { Capsule().fill(Color.white).matchedGeometryEffect(id: "model", in: style.thumb) }
             }
@@ -321,19 +328,21 @@ struct TranslatorView: View {
             Text("Parley").font(.system(size: 15, weight: .semibold))
             Spacer(minLength: c.isDocked ? 8 : 240) // keeps the camera housing clear
             modelSwitch
+            #if os(macOS)
             Button(action: actions.toggleDock) {
                 Image(systemName: c.isDocked ? "menubar.arrow.up.rectangle" : "sidebar.right")
             }
-            .buttonStyle(Round(dark: true, size: 30))
+            .buttonStyle(Round(dark: true, size: headerButton))
             .help(c.isDocked ? "Return to the notch" : "Dock to the side")
             .accessibilityLabel(c.isDocked ? "Return to the notch" : "Dock to the side")
+            #endif
             Button(action: actions.openSettings) { Image(systemName: "slider.horizontal.3") }
-                .buttonStyle(Round(dark: true, size: 30))
+                .buttonStyle(Round(dark: true, size: headerButton))
                 .help("Settings")
                 .accessibilityLabel("Settings")
         }
         // Beside a notch, the top row fills the notch's band, level with the menu bar.
-        .frame(height: c.isDocked ? 32 : max(32, c.notchHeight))
+        .frame(height: c.isDocked ? headerButton + 2 : max(headerButton + 2, c.notchHeight))
     }
 
     private var modelSwitch: some View {
@@ -559,9 +568,11 @@ struct TranslatorView: View {
             }
         } else if c.output.isEmpty && c.phase != .streaming {
             VStack(spacing: 10) {
+                #if os(macOS)
                 shortcut("Open Parley", "⌥ Space")
                 shortcut("Translate a selection in any app", "⌥ ⇧ T")
-                shortcut("Translate", "⌘ ↩")
+                #endif
+                shortcut("Translate", "⌘ ↩\u{FE0E}") // as text: iPadOS would draw the arrow as an emoji
             }
             .frame(maxHeight: .infinity)
         } else {
@@ -570,16 +581,21 @@ struct TranslatorView: View {
     }
 
     private func shortcut(_ title: String, _ keys: String) -> some View {
-        HStack {
+        #if os(macOS)
+        let taken = HotKeys.shared.taken.contains(keys)
+        #else
+        let taken = false // no global shortcuts to lose to another app
+        #endif
+        return HStack {
             Text(title).foregroundStyle(Palette.sub)
             Spacer()
-            if HotKeys.shared.taken.contains(keys) {
+            if taken {
                 Text("taken by another app").font(.system(size: 12)).foregroundStyle(Palette.amber)
             }
             HStack(spacing: 3) {
                 ForEach(keys.split(separator: " ").map(String.init), id: \.self) { key in
                     Text(key).font(.system(size: 11.5, weight: .medium))
-                        .strikethrough(HotKeys.shared.taken.contains(keys), color: Palette.amber)
+                        .strikethrough(taken, color: Palette.amber)
                         .frame(minWidth: 22, minHeight: 22)
                         .padding(.horizontal, key.count > 1 ? 6 : 0)
                         .background(Capsule().fill(Palette.pill))
@@ -673,7 +689,9 @@ struct TranslatorView: View {
             .accessibilityLabel("Copy")
             toolIcon("number", label: "Copy Markdown (⌘⇧C)") { Clipboard.copyPlain(c.output); say("copied as markdown") }
                 .keyboardShortcut("c", modifiers: [.command, .shift])
+            #if os(macOS)
             toolIcon("arrow.left.arrow.right", label: "Replace the selection in the app you were using", action: actions.replace)
+            #endif
         }
     }
 

@@ -1,7 +1,8 @@
-import AppKit
 import NaturalLanguage
-import ServiceManagement
 import SwiftUI
+#if os(macOS)
+import AppKit
+import ServiceManagement
 
 /// The standard macOS preferences window: icon tabs in the toolbar, each tab sized to its content.
 enum SettingsWindow {
@@ -37,12 +38,37 @@ enum SettingsWindow {
         tabs.selectedTabViewItemIndex = index
     }
 }
+#else
+/// Settings on iPad: the same pages, pushed from a list on a sheet.
+struct SettingsSheet: View {
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List {
+                page("General", "gearshape") { GeneralSettings() }
+                page("Languages", "character.bubble") { LanguageSettings() }
+                page("Model", "sparkles") { ModelSettings() }
+                page("Usage", "chart.bar") { UsageSettings() }
+            }
+            .navigationTitle("Settings")
+            .toolbar { Button("Done") { dismiss() } }
+        }
+    }
+
+    private func page(_ title: String, _ symbol: String, @ViewBuilder _ content: @escaping () -> some View) -> some View {
+        NavigationLink { content().navigationTitle(title) } label: { Label(title, systemImage: symbol) }
+    }
+}
+#endif
 
 private struct GeneralSettings: View {
     @AppStorage(Pref.pasteToTranslate) private var paste = false
+    #if os(macOS)
     @AppStorage(Pref.notchHover) private var hover = true
     @State private var login = SMAppService.mainApp.status == .enabled
     @State private var loginError: String?
+    #endif
 
     var body: some View {
         Form {
@@ -50,6 +76,7 @@ private struct GeneralSettings: View {
                 Text("Paste to translate")
                 Text("A paste into the empty field translates at once. Typing still waits for the button.")
             }
+            #if os(macOS)
             Toggle("Open when the pointer reaches the notch", isOn: $hover)
             Toggle("Open at login", isOn: $login)
                 .onChange(of: login) {
@@ -61,6 +88,7 @@ private struct GeneralSettings: View {
                     }
                 }
             if let loginError { Text(loginError).foregroundStyle(.secondary) }
+            #endif
         }
         .formStyle(.grouped)
     }
@@ -108,11 +136,11 @@ private struct ModelSettings: View {
     var body: some View {
         Form {
             RouteEditor(slot: .fast, title: "Fast (default)")
-            RouteEditor(slot: .quality, title: "Quality (⌥⌘↩)")
+            RouteEditor(slot: .quality, title: "Quality (⌥⌘↩\u{FE0E})")
             Section {
                 Toggle("If one fails, try the other", isOn: $fallback)
             } footer: {
-                Note("A model on this Mac never hands your text to a cloud one by itself: the shelf offers Quality instead. API keys stay in Keychain. Your ChatGPT plan connects through OpenAI's Sign in with ChatGPT. Claude and Google plans can't be used from other apps under their terms, so use their API keys instead.")
+                Note("A model on this \(Device.name) never hands your text to a cloud one by itself: \(Device.panel) offers Quality instead. API keys stay in Keychain. Your ChatGPT plan connects through OpenAI's Sign in with ChatGPT. Claude and Google plans can't be used from other apps under their terms, so use their API keys instead.")
             }
         }
         .formStyle(.grouped)
@@ -132,6 +160,7 @@ private struct RouteEditor: View {
     @State private var account = ChatGPTAccount.session?.email
     @State private var signedIn = ChatGPTAccount.session != nil
     @State private var signingIn = false
+    @State private var welcome = false
 
     init(slot: Route.Slot, title: String) {
         self.slot = slot
@@ -170,9 +199,9 @@ private struct RouteEditor: View {
             }
 
             if provider == .custom {
-                TextField("Base URL", text: $customBaseURL, prompt: Text("http://localhost:8080/v1"))
+                TextField("Base URL", text: $customBaseURL, prompt: Text(Device.serverExample)).verbatim()
                 if Self.blockedByTransportSecurity(customBaseURL) {
-                    Note("macOS blocks plain http:// to servers on the internet. Use https://, or a server on your network (localhost, a .local name or an IP address).")
+                    Note("\(Device.system) blocks plain http:// to servers on the internet. Use https://, or a server on your network (localhost, a .local name or an IP address).")
                 }
             }
             if provider.acceptsKey {
@@ -205,6 +234,7 @@ private struct RouteEditor: View {
                             .disabled(signingIn)
                     }
                 }
+                .alert(PlanWelcome.title, isPresented: $welcome) { Button("Got it") {} } message: { Text(PlanWelcome.body) }
                 if signedIn {
                     LabeledContent("Usage") {
                         HStack {
@@ -216,7 +246,7 @@ private struct RouteEditor: View {
             }
             if choosesModel {
                 HStack {
-                    TextField("Model", text: $model, prompt: Text(provider == .chatGPT ? "First model on your plan" : "Model id"))
+                    TextField("Model", text: $model, prompt: Text(provider == .chatGPT ? "First model on your plan" : "Model id")).verbatim()
                     Menu("Models") {
                         ForEach(loaded.isEmpty ? provider.suggestedModels : loaded, id: \.self) { id in
                             Button(id) { model = id }
@@ -251,7 +281,10 @@ private struct RouteEditor: View {
                 signedIn = true
                 account = session.email
                 note = session.canUsePlan ? nil : EngineError.planScopeMissing.localizedDescription
-                PlanWelcome.showOnce(in: NSApp.keyWindow)
+                if PlanWelcome.needed {
+                    PlanWelcome.markShown()
+                    welcome = true
+                }
             } catch {
                 note = error.localizedDescription
             }
@@ -299,7 +332,7 @@ private struct UsageSettings: View {
             } footer: {
                 Note(unpriced > 0
                      ? "\(unpriced) translations have no price yet, so they aren't in the cost. Set their price below."
-                     : "Kept on this Mac only, for \(UsageLog.days) days.")
+                     : "Kept on this \(Device.name) only, for \(UsageLog.days) days.")
             }
             Section("By model") {
                 if byModel.isEmpty { Text("No translations in this period.").foregroundStyle(.secondary) }
@@ -338,7 +371,7 @@ private struct UsageSettings: View {
         .confirmationDialog("Reset usage statistics?", isPresented: $confirmReset) {
             Button("Reset", role: .destructive, action: UsageLog.reset)
         } message: {
-            Text("This clears the counts and costs kept on this Mac. Prices stay.")
+            Text("This clears the counts and costs kept on this \(Device.name). Prices stay.")
         }
     }
 
@@ -384,6 +417,7 @@ private struct UsageSettings: View {
     }
 }
 
+#if os(macOS)
 private struct ShortcutSettings: View {
     private let rows = [
         ("Open Parley", "⌥ Space"),
@@ -413,6 +447,18 @@ private struct ShortcutSettings: View {
         .formStyle(.grouped)
     }
 }
+#endif
+
+private extension View {
+    /// For model ids and URLs: an iPad keyboard would otherwise capitalise and correct them.
+    func verbatim() -> some View {
+        #if os(macOS)
+        self
+        #else
+        autocorrectionDisabled().textInputAutocapitalization(.never)
+        #endif
+    }
+}
 
 /// A section footnote: secondary, leading, like System Settings.
 private struct Note: View {
@@ -437,14 +483,4 @@ enum PlanWelcome {
 
     static var needed: Bool { !UserDefaults.standard.bool(forKey: key) }
     static func markShown() { UserDefaults.standard.set(true, forKey: key) }
-
-    static func showOnce(in window: NSWindow?) {
-        guard needed, let window else { return }
-        markShown()
-        let alert = NSAlert()
-        alert.messageText = title
-        alert.informativeText = body
-        alert.addButton(withTitle: "Got it")
-        alert.beginSheetModal(for: window)
-    }
 }

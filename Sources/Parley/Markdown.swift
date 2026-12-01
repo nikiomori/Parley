@@ -1,4 +1,41 @@
+#if os(macOS)
 import AppKit
+#else
+import UIKit
+import UniformTypeIdentifiers
+
+// The styling is written against AppKit's names; UIKit's fonts and colours take the same calls.
+typealias NSFont = UIFont
+typealias NSColor = UIColor
+extension UIColor {
+    static var textColor: UIColor { .label }
+    static var secondaryLabelColor: UIColor { .secondaryLabel }
+}
+#endif
+
+private extension NSFont {
+    var bold: NSFont {
+        #if os(macOS)
+        NSFontManager.shared.convert(self, toHaveTrait: .boldFontMask)
+        #else
+        adding(.traitBold)
+        #endif
+    }
+
+    var italic: NSFont {
+        #if os(macOS)
+        NSFontManager.shared.convert(self, toHaveTrait: .italicFontMask)
+        #else
+        adding(.traitItalic)
+        #endif
+    }
+
+    #if !os(macOS)
+    func adding(_ trait: UIFontDescriptor.SymbolicTraits) -> UIFont {
+        fontDescriptor.withSymbolicTraits(fontDescriptor.symbolicTraits.union(trait)).map { UIFont(descriptor: $0, size: 0) } ?? self
+    }
+    #endif
+}
 
 /// Markdown in both directions, with no dependencies:
 /// the input is styled in place (markers stay visible), the output is rendered.
@@ -35,10 +72,9 @@ enum MarkdownStyle {
         func each(_ re: NSRegularExpression, _ apply: (NSTextCheckingResult) -> Void) {
             re.enumerateMatches(in: text, range: full) { match, _, _ in if let match { apply(match) } }
         }
-        func addTrait(_ trait: NSFontTraitMask, _ range: NSRange) {
+        func restyle(_ range: NSRange, _ change: (NSFont) -> NSFont) {
             storage.enumerateAttribute(.font, in: range) { value, sub, _ in
-                let font = (value as? NSFont) ?? body
-                storage.addAttribute(.font, value: NSFontManager.shared.convert(font, toHaveTrait: trait), range: sub)
+                storage.addAttribute(.font, value: change((value as? NSFont) ?? body), range: sub)
             }
         }
         func dimEnds(_ range: NSRange, _ length: Int) {
@@ -50,8 +86,8 @@ enum MarkdownStyle {
             storage.addAttribute(.font, value: NSFont.systemFont(ofSize: 17, weight: .bold), range: m.range)
             storage.addAttribute(.foregroundColor, value: marker, range: m.range(at: 1))
         }
-        each(bold) { m in addTrait(.boldFontMask, m.range); dimEnds(m.range, 2) }
-        each(italic) { m in addTrait(.italicFontMask, m.range); dimEnds(m.range, 1) }
+        each(bold) { m in restyle(m.range, \.bold); dimEnds(m.range, 2) }
+        each(italic) { m in restyle(m.range, \.italic); dimEnds(m.range, 1) }
         each(quoteLine) { m in
             storage.addAttribute(.foregroundColor, value: quote, range: m.range)
             storage.addAttribute(.foregroundColor, value: marker, range: NSRange(location: m.range.location, length: 1))
@@ -105,7 +141,7 @@ enum MarkdownRender {
                     attrs[.paragraphStyle] = tableParagraph
                 case .tableHeaderRow:
                     row = component.identity
-                    font = NSFontManager.shared.convert(font, toHaveTrait: .boldFontMask)
+                    font = font.bold
                 case .tableRow:
                     row = component.identity
                 case .header(let level):
@@ -141,8 +177,8 @@ enum MarkdownRender {
                     font = MarkdownStyle.mono
                     attrs[.backgroundColor] = MarkdownStyle.paperCode
                 }
-                if inline.contains(.stronglyEmphasized) { font = NSFontManager.shared.convert(font, toHaveTrait: .boldFontMask) }
-                if inline.contains(.emphasized) { font = NSFontManager.shared.convert(font, toHaveTrait: .italicFontMask) }
+                if inline.contains(.stronglyEmphasized) { font = font.bold }
+                if inline.contains(.emphasized) { font = font.italic }
                 if inline.contains(.strikethrough) { attrs[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
             }
             if let link = run.link { attrs[.link] = link }
@@ -160,6 +196,7 @@ enum MarkdownRender {
 }
 
 enum Clipboard {
+    #if os(macOS)
     static func copyPlain(_ string: String) {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(string, forType: .string)
@@ -175,4 +212,18 @@ enum Clipboard {
         }
         pasteboard.setString(markdown, forType: .string)
     }
+    #else
+    static func copyPlain(_ string: String) { UIPasteboard.general.string = string }
+
+    static func copyRich(_ markdown: String) {
+        let rich = NSMutableAttributedString(attributedString: MarkdownRender.attributed(markdown, forDisplay: false))
+        let all = NSRange(location: 0, length: rich.length)
+        // UIKit's colours would be written out as they look right now, light or dark; none leaves them to the other app.
+        rich.removeAttribute(.foregroundColor, range: all)
+        rich.removeAttribute(.backgroundColor, range: all)
+        var item: [String: Any] = [UTType.utf8PlainText.identifier: markdown]
+        item[UTType.rtf.identifier] = try? rich.data(from: all, documentAttributes: [.documentType: NSAttributedString.DocumentType.rtf])
+        UIPasteboard.general.items = [item]
+    }
+    #endif
 }

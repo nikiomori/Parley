@@ -1,5 +1,6 @@
-import AppKit
 import SwiftUI
+#if os(macOS)
+import AppKit
 
 private func scrolling(_ textView: NSTextView) -> NSScrollView {
     textView.drawsBackground = false
@@ -114,3 +115,102 @@ struct MarkdownOutput: NSViewRepresentable {
 
     final class Coordinator { var last: String? }
 }
+#else
+import UIKit
+
+private func bare(_ textView: UITextView) {
+    textView.backgroundColor = .clear
+    textView.textContainerInset = .zero
+    textView.textContainer.lineFragmentPadding = 0
+}
+
+/// Plain-text input with live Markdown styling.
+final class EditorTextView: UITextView {
+    var onPasteIntoEmpty: (() -> Void)?
+    var onEscape: (() -> Void)?
+
+    override func paste(_ sender: Any?) {
+        let wasEmpty = text.allSatisfy(\.isWhitespace)
+        super.paste(sender)
+        // ponytail: a paste that arrives late (from another device) isn't there yet, so it waits for the button.
+        if wasEmpty, !text.allSatisfy(\.isWhitespace) { onPasteIntoEmpty?() }
+    }
+
+    /// Esc on a hardware keyboard stops a translation.
+    override var keyCommands: [UIKeyCommand]? {
+        [UIKeyCommand(input: UIKeyCommand.inputEscape, modifierFlags: [], action: #selector(escape))]
+    }
+
+    @objc private func escape() { onEscape?() }
+}
+
+struct MarkdownEditor: UIViewRepresentable {
+    @Binding var text: String
+    /// The Mac's shelf takes the keyboard as it opens. Here that would raise the on-screen keyboard, so the field waits for a tap.
+    var focusRequest: Int
+    var onPasteIntoEmpty: () -> Void
+    var onEscape: () -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(text: $text) }
+
+    func makeUIView(context: Context) -> EditorTextView {
+        let textView = EditorTextView(usingTextLayoutManager: false)
+        textView.font = MarkdownStyle.body
+        textView.textColor = .white
+        textView.tintColor = .white
+        textView.smartQuotesType = .no
+        textView.smartDashesType = .no
+        textView.spellCheckingType = .no // as on the Mac; text in another language would be all red
+        textView.delegate = context.coordinator
+        textView.textStorage.delegate = context.coordinator
+        textView.accessibilityLabel = "Text to translate"
+        bare(textView)
+        return textView
+    }
+
+    func updateUIView(_ textView: EditorTextView, context: Context) {
+        context.coordinator.text = $text
+        textView.onPasteIntoEmpty = onPasteIntoEmpty
+        textView.onEscape = onEscape
+        if textView.text != text { textView.text = text }
+    }
+
+    final class Coordinator: NSObject, UITextViewDelegate, NSTextStorageDelegate {
+        var text: Binding<String>
+        init(text: Binding<String>) { self.text = text }
+
+        func textViewDidChange(_ textView: UITextView) { text.wrappedValue = textView.text }
+
+        func textStorage(_ storage: NSTextStorage, didProcessEditing mask: NSTextStorage.EditActions, range: NSRange, changeInLength: Int) {
+            guard mask.contains(.editedCharacters) else { return }
+            MarkdownStyle.highlight(storage)
+        }
+    }
+}
+
+/// Rendered, selectable translation.
+struct MarkdownOutput: UIViewRepresentable {
+    var markdown: String
+    var follow: Bool
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeUIView(context: Context) -> UITextView {
+        let textView = UITextView(usingTextLayoutManager: false)
+        textView.isEditable = false
+        textView.linkTextAttributes = [.foregroundColor: UIColor(red: 0.1, green: 0.38, blue: 0.85, alpha: 1)]
+        textView.accessibilityLabel = "Translation"
+        bare(textView)
+        return textView
+    }
+
+    func updateUIView(_ textView: UITextView, context: Context) {
+        guard context.coordinator.last != markdown else { return }
+        context.coordinator.last = markdown
+        textView.attributedText = MarkdownRender.attributed(markdown)
+        if follow { textView.scrollRangeToVisible(NSRange(location: textView.textStorage.length, length: 0)) }
+    }
+
+    final class Coordinator { var last: String? }
+}
+#endif

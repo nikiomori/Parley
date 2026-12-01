@@ -11,11 +11,11 @@
 </p>
 
 <p align="center">
-  macOS 14+ · native Swift · no dependencies · no telemetry · MIT
+  macOS 14+ · iPadOS 17.4+ · native Swift · no dependencies · no telemetry · MIT
 </p>
 
 <p align="center">
-  <a href="#models">Models</a> · <a href="#build-and-run">Build</a> · <a href="#shortcuts">Shortcuts</a> · <a href="#privacy">Privacy</a>
+  <a href="#models">Models</a> · <a href="#build-and-run">Build</a> · <a href="#ipad">iPad</a> · <a href="#shortcuts">Shortcuts</a> · <a href="#privacy">Privacy</a>
 </p>
 
 ![Parley's shelf open under the notch: French Markdown detected, English chosen as the target](docs/media/demo.gif)
@@ -68,6 +68,7 @@ purpose; use their API keys instead. On the plan, Parley shows *Using ChatGPT pl
 ## Requirements
 
 - macOS 14 Sonoma or later (Apple's on-device model needs macOS 26)
+- For the iPad app: iPadOS 17.4 or later (Apple's on-device model needs iPadOS 26)
 - Xcode 26 / Swift 6.2 to build
 - One of the models above
 
@@ -88,6 +89,22 @@ download, sign with your Developer ID and notarize it:
 ```sh
 SIGN_IDENTITY="Developer ID Application: …" scripts/build-app.sh
 ```
+
+## iPad
+
+The same panel as a full-screen app. The two cards sit side by side in a wide window and stack in a
+narrow one. Open the `Parley.swiftpm` folder in Xcode, pick your team under Signing & Capabilities,
+choose your iPad and run.
+
+What differs from the Mac:
+
+- No notch, no global shortcuts and no **Replace**: iPadOS doesn't let an app read or change the
+  selection in another one. With a keyboard attached, ⌘ ↩, ⌥ ⌘ ↩, ⌘ ⇧ C and Esc work as on the Mac.
+- Ollama and LM Studio run on a Mac, so the iPad reaches them through **Custom** with the Mac's
+  address, such as `http://your-mac.local:11434/v1`. Start Ollama with `OLLAMA_HOST=0.0.0.0` so it
+  answers on your network.
+- Sign in with ChatGPT opens as a sheet over Parley instead of in Safari.
+- The app icon is a placeholder, and `parley://` links are Mac only.
 
 ## Shortcuts
 
@@ -126,12 +143,15 @@ There is no analytics and no telemetry.
 
 ## How it's built
 
-Swift Package Manager, AppKit windows around one SwiftUI view, no third-party dependencies.
+Swift Package Manager, AppKit windows around one SwiftUI view, no third-party dependencies. The iPad app
+is the same view in a SwiftUI window: `Parley.swiftpm` is a second manifest over the same `Sources`,
+because Xcode builds a package as an app only from a `.swiftpm` folder.
 
 | File | Job |
 | --- | --- |
 | `AppDelegate.swift` | Notch shelf, side dock, status item, hotkeys, Settings window |
 | `System.swift` | The panel, notch hover strip, Carbon hotkeys, Accessibility selection |
+| `iPadApp.swift` | The iPad app: the panel in a window, wide or stacked, Settings on a sheet |
 | `TranslatorView.swift` | The black panel UI shared by shelf and dock |
 | `TextViews.swift` | Markdown editor (paste hook, Esc) and rendered output |
 | `Markdown.swift` | Live input styling, Foundation-based rendering, clipboard |

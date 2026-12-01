@@ -1,5 +1,16 @@
 import Foundation
 
+/// The machine Parley runs on, as the UI names it.
+nonisolated enum Device {
+    #if os(macOS)
+    static let name = "Mac", system = "macOS", settings = "System Settings", panel = "the shelf"
+    static let serverExample = "http://localhost:8080/v1"
+    #else
+    static let name = "iPad", system = "iPadOS", settings = "Settings", panel = "Parley"
+    static let serverExample = "http://your-mac.local:11434/v1"
+    #endif
+}
+
 /// Every way Parley can reach a model. API providers use your key; the ChatGPT plan uses OpenAI's
 /// Sign in with ChatGPT; local ones never leave your Mac (or your network). Claude and Google plans
 /// are not offered on purpose: only OpenAI permits using a subscription from another app.
@@ -11,7 +22,14 @@ nonisolated enum Provider: String, CaseIterable, Identifiable, Sendable {
     // On this Mac, or a server you run.
     case appleOnDevice = "apple", ollama, lmStudio = "lmstudio", custom
 
-    enum Group: String, CaseIterable { case api = "API key", subscription = "Sign in", local = "On this Mac" }
+    enum Group: String, CaseIterable {
+        case api = "API key", subscription = "Sign in"
+        #if os(macOS)
+        case local = "On this Mac"
+        #else
+        case local = "On this iPad or your network"
+        #endif
+    }
 
     enum Wire {
         case openAI(URL)       // Chat Completions; also Gemini, Mistral, Groq, DeepSeek, xAI, Ollama, LM Studio
@@ -104,7 +122,7 @@ nonisolated enum Provider: String, CaseIterable, Identifiable, Sendable {
     var setup: String? {
         switch self {
         case .chatGPT: "Uses your ChatGPT Plus or Pro plan. Usage counts toward your plan's limits, which you can manage in ChatGPT."
-        case .appleOnDevice: "Needs macOS 26 or later with Apple Intelligence turned on. Free, private, works offline; best with shorter text."
+        case .appleOnDevice: "Needs \(Device.system) 26 or later with Apple Intelligence turned on. Free, private, works offline; best with shorter text."
         case .ollama: "Run ollama serve, then ollama pull a model."
         case .lmStudio: "Start the local server in LM Studio's Developer tab."
         case .custom: "Any server that speaks the OpenAI Chat Completions API."
@@ -123,7 +141,14 @@ nonisolated enum Provider: String, CaseIterable, Identifiable, Sendable {
         "mistral-large-latest": "mistral-large-4-0", "deepseek-chat": "deepseek-flash", "grok-3-mini": "grok-4.7",
     ]
 
-    static func grouped(_ group: Group) -> [Provider] { allCases.filter { $0.group == group } }
+    static func grouped(_ group: Group) -> [Provider] { allCases.filter { $0.group == group && !unreachable.contains($0) } }
+
+    #if os(macOS)
+    private static let unreachable: [Provider] = []
+    #else
+    /// Ollama and LM Studio answer on localhost, which on an iPad is the iPad itself. Custom, with the server's address, reaches them.
+    private static let unreachable: [Provider] = [.ollama, .lmStudio]
+    #endif
 }
 
 /// One slot in the shelf's Fast / Quality switch: a provider and a model.

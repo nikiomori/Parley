@@ -1,4 +1,8 @@
+#if os(macOS)
 import AppKit
+#else
+import AuthenticationServices
+#endif
 import CryptoKit
 import Network
 
@@ -81,7 +85,19 @@ enum ChatGPTAccount {
         }
         var components = URLComponents(url: authorizeURL, resolvingAgainstBaseURL: false)!
         components.queryItems = items
+        #if os(macOS)
         NSWorkspace.shared.open(components.url!)
+        #else
+        // Safari would put Parley in the background, where it can't hear the redirect: the browser opens as a sheet
+        // over Parley instead. The scheme is never used; closing the sheet ends the wait.
+        let anchor = SignInAnchor()
+        let browser = ASWebAuthenticationSession(url: components.url!, callback: .customScheme("parley")) { _, _ in
+            Task { @MainActor in server.stop() }
+        }
+        browser.presentationContextProvider = anchor
+        guard browser.start() else { throw EngineError.plan("Couldn't open the sign-in page. Try again.") }
+        defer { browser.cancel() }
+        #endif
 
         let callback = try await server.waitForCallback()
         if let error = callback["error"] {
@@ -245,6 +261,14 @@ enum ChatGPTAccount {
     }
 }
 
+#if !os(macOS)
+private final class SignInAnchor: NSObject, ASWebAuthenticationPresentationContextProviding {
+    func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
+        UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first ?? ASPresentationAnchor()
+    }
+}
+#endif
+
 /// OpenAI's subscription-sharing error codes, mapped to what the user should do.
 enum PlanErrors {
     private static func known(code: String?, message: String) -> EngineError? {
@@ -372,7 +396,7 @@ final class LoopbackServer {
 
     func stop() {
         listener.cancel()
-        finish(.failure(CancellationError()))
+        finish(.failure(EngineError.plan("Sign-in was cancelled.")))
     }
 }
 

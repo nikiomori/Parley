@@ -262,7 +262,7 @@ enum SSE {
 enum AppleModel {
     nonisolated static var isReady: Bool {
         #if canImport(FoundationModels)
-        if #available(macOS 26, *) { return SystemLanguageModel(guardrails: .permissiveContentTransformations).isAvailable }
+        if #available(macOS 26, iOS 26, *) { return SystemLanguageModel(guardrails: .permissiveContentTransformations).isAvailable }
         #endif
         return false
     }
@@ -272,11 +272,11 @@ enum AppleModel {
             let task = Task {
                 do {
                     #if canImport(FoundationModels)
-                    guard #available(macOS 26, *) else { throw EngineError.unavailable("Apple's model needs macOS 26 or later.") }
+                    guard #available(macOS 26, iOS 26, *) else { throw EngineError.unavailable("Apple's model needs \(Device.system) 26 or later.") }
                     // Permissive guardrails are Apple's setting for transforming user text, like translation.
                     let model = SystemLanguageModel(guardrails: .permissiveContentTransformations)
                     if case .unavailable(let reason) = model.availability {
-                        throw EngineError.unavailable("Apple Intelligence isn't available (\(reason)). Turn it on in System Settings.")
+                        throw EngineError.unavailable("Apple Intelligence isn't available (\(reason)). Turn it on in \(Device.settings).")
                     }
                     let session = LanguageModelSession(model: model, instructions: system)
                     // Snapshots are cumulative; pass on only what's new.
