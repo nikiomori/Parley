@@ -3,6 +3,10 @@
 A native macOS translator that grows out of the notch. Select or paste text, press ⌘↩, and get a
 Markdown-faithful translation streamed from any model on [OpenRouter](https://openrouter.ai).
 
+![Parley's shelf open under the notch: French Markdown detected, English chosen as the target](docs/media/demo.gif)
+
+<sub>[Watch as MP4](docs/media/demo.mp4). Recorded before an OpenRouter key was added, so the right side asks for one.</sub>
+
 - **Lives in the notch.** Hover the notch or press ⌥Space and a black shelf opens over the menu bar.
   Macs without a notch get a menu bar icon that drops the same shelf.
 - **Or docks to the side.** One click turns the shelf into a column at the screen edge that stays
@@ -17,6 +21,12 @@ Markdown-faithful translation streamed from any model on [OpenRouter](https://op
   you paste into the empty field.
 - **Your key, your model.** Bring an OpenRouter key (stored in Keychain) and choose a Fast and a
   Quality model. If one fails, OpenRouter falls back to the other.
+
+## Screenshots
+
+| The label says English, the text is French | Docked to the side | Settings |
+| --- | --- | --- |
+| <img src="docs/media/shelf-mismatch.png" alt="The source pill reads French, not English, with a note offering Keep English" width="520"> | <img src="docs/media/dock.png" alt="Parley docked as a tall black column" width="200"> | <img src="docs/media/settings.png" alt="Settings: paste to translate, open on notch hover, open at login" width="320"> |
 
 ## Requirements
 
@@ -48,6 +58,17 @@ download, sign with your Developer ID (`SIGN_IDENTITY="Developer ID Application:
 
 ⌥ ⇧ T and **Replace** read and write the selection in other apps, so macOS asks for Accessibility
 access the first time. Ad-hoc builds may need it granted again after each rebuild.
+
+## Links for Shortcuts, Raycast and Alfred
+
+| Link | Does |
+| --- | --- |
+| `parley://open?text=Bonjour` | Opens the panel with that text |
+| `parley://open?from=en` | Sets the source label (`auto` for detection) |
+| `parley://open?dock=1` | Docks to the side (`0` returns to the notch) |
+| `parley://settings` | Opens Settings |
+
+Links never start a translation, so a web page can't spend your OpenRouter credits.
 
 ## Privacy
 

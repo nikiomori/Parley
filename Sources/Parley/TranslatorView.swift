@@ -241,7 +241,10 @@ struct TranslatorView: View {
     @ViewBuilder
     private var resultContent: some View {
         if c.needsKey {
-            KeyEntry { c.translate() }
+            KeyEntry {
+                c.needsKey = false
+                if c.canTranslate { c.translate() }
+            }
         } else if case .failed(let message) = c.phase {
             VStack(alignment: .leading, spacing: 10) {
                 Text(message).font(.system(size: 15, weight: .semibold))

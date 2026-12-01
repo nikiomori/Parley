@@ -1,5 +1,6 @@
 import AppKit
 import Carbon.HIToolbox
+import NaturalLanguage
 import SwiftUI
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
@@ -38,6 +39,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if controller.isDocked { show() }
     }
 
+    /// parley://open?text=…&from=fr&dock=1 opens the panel with text, for Shortcuts, Raycast or Alfred;
+    /// parley://settings opens Settings.
+    /// It never translates by itself, so a web page can't spend the user's credits.
+    func application(_ application: NSApplication, open urls: [URL]) {
+        for url in urls where url.scheme == "parley" {
+            if url.host == "settings" { openSettings(); continue }
+            let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+            func value(_ name: String) -> String? { items.first { $0.name == name }?.value }
+            if let text = value("text") { controller.input = text }
+            if let from = value("from") { controller.sourceLabel = from == "auto" ? nil : NLLanguage(rawValue: from) }
+            if let dock = value("dock") {
+                controller.isDocked = dock == "1"
+                UserDefaults.standard.set(controller.isDocked, forKey: Pref.docked)
+            }
+            DispatchQueue.main.async { self.show() } // after activation settles, so the panel ends up key
+        }
+    }
+
     // MARK: Showing
 
     private static var screen: NSScreen? { NSScreen.screens.first { $0.safeAreaInsets.top > 0 } ?? NSScreen.main }
@@ -63,9 +82,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func show(byHover: Bool = false) {
         openedByHover = byHover
         panel.hasInteracted = false
+        if Keychain.read() == nil { controller.needsKey = true } // first run: ask for the key up front
         layout()
-        let animate = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        panel.alphaValue = animate ? 0 : 1
+        let animate = !panel.isVisible && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        if animate { panel.alphaValue = 0 }
         if byHover {
             panel.orderFrontRegardless()
         } else {
@@ -95,7 +115,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func windowDidResignKey(_ notification: Notification) {
-        if (notification.object as? NSWindow) === panel { hide() }
+        guard (notification.object as? NSWindow) === panel else { return }
+        DispatchQueue.main.async { [self] in
+            // Close when the user moves to another app, not when Parley itself
+            // was brought forward (a parley:// link).
+            if NSWorkspace.shared.frontmostApplication != .current { hide() }
+        }
     }
 
     // MARK: Notch, status item, menus
@@ -145,6 +170,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     @objc func openSettings() {
+        hide()
         if settingsWindow == nil {
             let window = NSWindow(contentViewController: NSHostingController(rootView: SettingsView()))
             window.title = "Parley Settings"
