@@ -1,8 +1,8 @@
 # Parley
 
 A native macOS translator that grows out of the notch. Select or paste text, press ⌘↩, and get a
-Markdown-faithful translation from the model you choose: an API, your ChatGPT, Claude or Google
-subscription, Apple's on-device model, or a local one.
+Markdown-faithful translation from the model you choose: an API, your ChatGPT plan, Apple's
+on-device model, or a local one.
 
 ![Parley's shelf open under the notch: French Markdown detected, English chosen as the target](docs/media/demo.gif)
 
@@ -34,13 +34,15 @@ subscription, Apple's on-device model, or a local one.
 | | Provider | What you need |
 | --- | --- | --- |
 | API key | OpenAI, Anthropic, Google Gemini, OpenRouter, Mistral, Groq, DeepSeek, xAI | A key from the provider. Settings › Model › Load models lists what your key can use. |
-| Subscription | ChatGPT plan, Claude plan, Google account | The vendor's own CLI, signed in: [Codex](https://github.com/openai/codex), [Claude Code](https://code.claude.com/docs) or [Gemini CLI](https://github.com/google-gemini/gemini-cli). Parley runs it with your text on standard input. |
+| ChatGPT plan | OpenAI | OpenAI's [Codex CLI](https://github.com/openai/codex), signed in with ChatGPT. Parley runs it with your text on standard input. |
 | On this Mac | Apple Intelligence | macOS 26 or later with Apple Intelligence on. Free, private, offline. |
 | Local server | Ollama, LM Studio, any OpenAI-compatible URL | The server running, with a model pulled. |
 
-Subscriptions go through the official CLIs on purpose: Parley never reads or copies a plan's sign-in.
-Codex runs as an agent, so it is the slowest route. Google Gemini's free API tier (key from
-[AI Studio](https://aistudio.google.com/apikey)) is the cheapest way to start with a cloud model.
+Only OpenAI lets a subscription be used from another app, so the ChatGPT plan is the only plan
+Parley offers. Claude and Google plans are left out on purpose: their terms don't allow it, and
+accounts that try risk a ban. Use their API keys instead. Codex runs as an agent, so it is the
+slowest route. Google Gemini's free API tier (key from [AI Studio](https://aistudio.google.com/apikey))
+is the cheapest way to start with a cloud model.
 
 ## Requirements
 
@@ -53,7 +55,7 @@ Codex runs as an agent, so it is the slowest route. Google Gemini's free API tie
 ```sh
 swift run                 # run from the terminal while developing
 swift test                # language lock, stream parsers, CLI safety, Markdown renderer
-PARLEY_LIVE=claude-code,codex,apple,ollama=qwen3:4b swift test --filter liveProviders  # real translations
+PARLEY_LIVE=codex,apple,ollama=qwen3:4b swift test --filter liveProviders  # real translations
 scripts/build-app.sh      # build/Parley.app, ad-hoc signed
 ```
 
@@ -105,7 +107,7 @@ Swift Package Manager, AppKit windows around one SwiftUI view, no third-party de
 | `Markdown.swift` | Live input styling, Foundation-based rendering, clipboard |
 | `TranslationController.swift` | State, Fast/Quality routes, fallback, streaming, cancel |
 | `Providers.swift` | Every provider: endpoint, key link, suggested models, setup notes |
-| `Engines.swift` | Chat Completions, Anthropic Messages, subscription CLIs, Apple Foundation Models |
+| `Engines.swift` | Chat Completions, Anthropic Messages, Codex CLI, Apple Foundation Models |
 | `Language.swift` | Detection and the language lock rule |
 | `SettingsView.swift`, `Prefs.swift`, `Keychain.swift` | Settings and storage |
 

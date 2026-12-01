@@ -1,19 +1,39 @@
+import AppKit
 import NaturalLanguage
 import ServiceManagement
 import SwiftUI
 
-struct SettingsView: View {
-    @AppStorage(Pref.settingsTab) private var tab = "general"
-
-    var body: some View {
-        TabView(selection: $tab) {
-            // Each tab sets its own height so the window fits it, with no empty band.
-            GeneralSettings().frame(height: 176).tabItem { Label("General", systemImage: "gearshape") }.tag("general")
-            LanguageSettings().frame(height: 196).tabItem { Label("Languages", systemImage: "character.bubble") }.tag("languages")
-            ModelSettings().frame(height: 540).tabItem { Label("Model", systemImage: "sparkles") }.tag("model")
-            ShortcutSettings().frame(height: 300).tabItem { Label("Shortcuts", systemImage: "keyboard") }.tag("shortcuts")
+/// The standard macOS preferences window: icon tabs in the toolbar, each tab sized to its content.
+enum SettingsWindow {
+    static func make() -> NSWindow {
+        let tabs = NSTabViewController()
+        tabs.tabStyle = .toolbar
+        func add(_ view: some View, _ id: String, _ title: String, _ symbol: String, height: CGFloat) {
+            let host = NSHostingController(rootView: view.frame(width: 560, height: height))
+            host.sizingOptions = .preferredContentSize
+            host.title = title // the window shows the selected tab's name, like System Settings
+            let item = NSTabViewItem(viewController: host)
+            item.identifier = id
+            item.label = title
+            item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: title)
+            tabs.addTabViewItem(item)
         }
-        .frame(width: 580)
+        add(GeneralSettings(), "general", "General", "gearshape", height: 176)
+        add(LanguageSettings(), "languages", "Languages", "character.bubble", height: 196)
+        add(ModelSettings(), "model", "Model", "sparkles", height: 470)
+        add(ShortcutSettings(), "shortcuts", "Shortcuts", "keyboard", height: 300)
+
+        let window = NSWindow(contentViewController: tabs)
+        window.styleMask = [.titled, .closable]
+        window.toolbarStyle = .preference
+        window.isReleasedWhenClosed = false
+        return window
+    }
+
+    static func select(_ id: String, in window: NSWindow) {
+        guard let tabs = window.contentViewController as? NSTabViewController,
+              let index = tabs.tabViewItems.firstIndex(where: { ($0.identifier as? String) == id }) else { return }
+        tabs.selectedTabViewItemIndex = index
     }
 }
 
@@ -91,7 +111,7 @@ private struct ModelSettings: View {
             Section {
                 Toggle("If one fails, try the other", isOn: $fallback)
             } footer: {
-                Note("API keys stay in Keychain. Subscriptions run the vendor's own CLI with your plan; nothing is copied from it.")
+                Note("API keys stay in Keychain. A ChatGPT plan runs through OpenAI's Codex CLI. Claude and Google plans can't be used from other apps under their terms, so use their API keys instead.")
             }
         }
         .formStyle(.grouped)

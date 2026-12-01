@@ -229,49 +229,24 @@ enum SSE {
     }
 }
 
-/// Subscriptions through the vendor's own CLI, run from the user's login shell so PATH matches Terminal.
+/// A ChatGPT plan through OpenAI's Codex CLI, run from the user's login shell so PATH matches Terminal.
 /// The text goes in on stdin and never touches a command line.
 enum CLI {
-    static func arguments(_ provider: Provider, model: String, system: String) -> [String] {
-        let pick = model.isEmpty ? [] : ["--model", model]
-        switch provider {
-        case .claudeCode:
-            return ["-p", "--output-format", "stream-json", "--include-partial-messages", "--verbose",
-                    "--system-prompt", system, "--strict-mcp-config", "--disable-slash-commands", "--no-session-persistence",
-                    "--disallowedTools", "Bash Edit Write Read Glob Grep WebFetch WebSearch Task NotebookEdit TodoWrite"] + pick
-        case .chatGPT:
-            return ["exec", "--skip-git-repo-check", "--ephemeral", "-s", "read-only", "--color", "never",
-                    "-c", "model_reasoning_effort=\"low\""] + pick + ["-"]
-        default: // Gemini CLI appends stdin to the -p prompt
-            return ["-p", system + "\n\nThe text to translate follows."] + pick
-        }
+    static func arguments(model: String) -> [String] {
+        ["exec", "--skip-git-repo-check", "--ephemeral", "-s", "read-only", "--color", "never",
+         "-c", "model_reasoning_effort=\"low\""] + (model.isEmpty ? [] : ["--model", model]) + ["-"]
     }
 
-    /// Codex has no system prompt flag, so its instructions travel with the text.
-    static func input(_ provider: Provider, system: String, text: String) -> String {
-        provider == .chatGPT ? "\(system)\n\nText to translate, between the markers:\n<<<\n\(text)\n>>>\n" : text
-    }
-
-    /// Claude Code's stream-json: text deltas while streaming, one result line at the end.
-    static func claudeLine(_ line: String) throws -> String? {
-        struct Line: Decodable {
-            struct Event: Decodable { struct Delta: Decodable { var type: String?; var text: String? }; var type: String?; var delta: Delta? }
-            var type: String?
-            var event: Event?
-            var is_error: Bool?
-            var result: String?
-        }
-        guard let parsed = try? JSONDecoder().decode(Line.self, from: Data(line.utf8)) else { return nil }
-        if parsed.type == "result", parsed.is_error == true { throw EngineError.cli(parsed.result ?? "Claude Code failed.") }
-        guard parsed.type == "stream_event", parsed.event?.type == "content_block_delta", parsed.event?.delta?.type == "text_delta" else { return nil }
-        return parsed.event?.delta?.text
+    /// Codex has no system prompt flag, so the instructions travel with the text.
+    static func input(system: String, text: String) -> String {
+        "\(system)\n\nText to translate, between the markers:\n<<<\n\(text)\n>>>\n"
     }
 
     static func stream(_ provider: Provider, tool: String, model: String, system: String, text: String) -> AsyncThrowingStream<String, Error> {
         AsyncThrowingStream { continuation in
             let process = Process()
             process.executableURL = URL(fileURLWithPath: "/bin/zsh")
-            process.arguments = ["-lc", #"exec "$0" "$@""#, tool] + arguments(provider, model: model, system: system)
+            process.arguments = ["-lc", #"exec "$0" "$@""#, tool] + arguments(model: model)
             process.currentDirectoryURL = FileManager.default.temporaryDirectory // nothing for an agent to read
             let stdin = Pipe(), stdout = Pipe(), stderr = Pipe()
             process.standardInput = stdin
@@ -283,16 +258,13 @@ enum CLI {
                     try process.run()
                     // Drain stderr alongside stdout: a full pipe would stall the CLI.
                     let errors = Task.detached { stderr.fileHandleForReading.readDataToEndOfFile() }
-                    stdin.fileHandleForWriting.write(Data(input(provider, system: system, text: text).utf8))
+                    stdin.fileHandleForWriting.write(Data(input(system: system, text: text).utf8))
                     try? stdin.fileHandleForWriting.close()
                     var first = true
+                    // Codex prints only its final answer on stdout; progress goes to stderr.
                     for try await line in stdout.fileHandleForReading.bytes.lines {
-                        if provider == .claudeCode {
-                            if let piece = try claudeLine(line) { continuation.yield(piece) }
-                        } else {
-                            continuation.yield((first ? "" : "\n") + line)
-                            first = false
-                        }
+                        continuation.yield((first ? "" : "\n") + line)
+                        first = false
                     }
                     process.waitUntilExit()
                     let status = process.terminationStatus

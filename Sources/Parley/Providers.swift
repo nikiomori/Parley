@@ -1,16 +1,17 @@
 import Foundation
 
-/// Every way Parley can reach a model. API providers use your key; subscriptions run the vendor's
-/// own CLI, signed in with your plan; local ones never leave your Mac (or your network).
+/// Every way Parley can reach a model. API providers use your key; the ChatGPT plan runs OpenAI's
+/// Codex CLI; local ones never leave your Mac (or your network). Claude and Google plans are not
+/// offered on purpose: only OpenAI permits using a subscription from another app.
 nonisolated enum Provider: String, CaseIterable, Identifiable, Sendable {
     // APIs with your own key. Raw values are Keychain accounts: "openrouter" predates this list.
     case openRouter = "openrouter", openAI = "openai", anthropic, gemini, mistral, groq, deepSeek = "deepseek", xAI = "xai"
-    // Subscriptions, through the vendor's official CLI.
-    case chatGPT = "codex", claudeCode = "claude-code", geminiCLI = "gemini-cli"
+    // A ChatGPT plan, through OpenAI's Codex CLI (OpenAI supports signing in with ChatGPT there).
+    case chatGPT = "codex"
     // On this Mac, or a server you run.
     case appleOnDevice = "apple", ollama, lmStudio = "lmstudio", custom
 
-    enum Group: String, CaseIterable { case api = "API key", subscription = "Subscription", local = "On this Mac" }
+    enum Group: String, CaseIterable { case api = "API key", subscription = "ChatGPT plan", local = "On this Mac" }
 
     enum Wire {
         case openAI(URL)       // Chat Completions; also Gemini, Mistral, Groq, DeepSeek, xAI, Ollama, LM Studio
@@ -24,7 +25,7 @@ nonisolated enum Provider: String, CaseIterable, Identifiable, Sendable {
     var group: Group {
         switch self {
         case .openRouter, .openAI, .anthropic, .gemini, .mistral, .groq, .deepSeek, .xAI: .api
-        case .chatGPT, .claudeCode, .geminiCLI: .subscription
+        case .chatGPT: .subscription
         case .appleOnDevice, .ollama, .lmStudio, .custom: .local
         }
     }
@@ -40,8 +41,6 @@ nonisolated enum Provider: String, CaseIterable, Identifiable, Sendable {
         case .deepSeek: "DeepSeek"
         case .xAI: "xAI"
         case .chatGPT: "ChatGPT plan (Codex CLI)"
-        case .claudeCode: "Claude plan (Claude Code)"
-        case .geminiCLI: "Google account (Gemini CLI)"
         case .appleOnDevice: "Apple Intelligence, on device"
         case .ollama: "Ollama"
         case .lmStudio: "LM Studio"
@@ -60,8 +59,6 @@ nonisolated enum Provider: String, CaseIterable, Identifiable, Sendable {
         case .deepSeek: .openAI(URL(string: "https://api.deepseek.com/v1")!)
         case .xAI: .openAI(URL(string: "https://api.x.ai/v1")!)
         case .chatGPT: .cli("codex")
-        case .claudeCode: .cli("claude")
-        case .geminiCLI: .cli("gemini")
         case .appleOnDevice: .apple
         case .ollama: .openAI(URL(string: "http://localhost:11434/v1")!)
         case .lmStudio: .openAI(URL(string: "http://localhost:1234/v1")!)
@@ -97,7 +94,6 @@ nonisolated enum Provider: String, CaseIterable, Identifiable, Sendable {
         case .groq: ["llama-3.3-70b-versatile"]
         case .deepSeek: ["deepseek-chat"]
         case .xAI: ["grok-3-mini"]
-        case .claudeCode: ["sonnet", "opus", "haiku"]
         case .ollama: ["llama3.2", "qwen2.5"]
         default: []
         }
@@ -107,8 +103,6 @@ nonisolated enum Provider: String, CaseIterable, Identifiable, Sendable {
     var setup: String? {
         switch self {
         case .chatGPT: "Install the Codex CLI (npm install -g @openai/codex) and run codex login to sign in with ChatGPT. Slower than an API: Codex runs as an agent."
-        case .claudeCode: "Install Claude Code (npm install -g @anthropic-ai/claude-code) and run claude once to sign in with your Claude plan."
-        case .geminiCLI: "Install the Gemini CLI (npm install -g @google/gemini-cli) and run gemini once to sign in with your Google account."
         case .appleOnDevice: "Needs macOS 26 or later with Apple Intelligence turned on. Free, private, works offline; best with shorter text."
         case .ollama: "Run ollama serve, then ollama pull a model."
         case .lmStudio: "Start the local server in LM Studio's Developer tab."

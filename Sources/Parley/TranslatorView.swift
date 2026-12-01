@@ -46,12 +46,13 @@ nonisolated struct ShelfShape: Shape {
 private struct Reveal: ViewModifier {
     var shown: Bool
     var docked: Bool
+    var from: CGSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func body(content: Content) -> some View {
         let still = shown || reduceMotion
         content
-            .scaleEffect(x: still || docked ? 1 : 0.32, y: still || docked ? 1 : 0.12, anchor: .top)
+            .scaleEffect(x: still || docked ? 1 : from.width, y: still || docked ? 1 : from.height, anchor: .top)
             .offset(x: still || !docked ? 0 : 48)
             .blur(radius: still ? 0 : 6)
             .opacity(shown ? 1 : 0)
@@ -117,11 +118,11 @@ struct TranslatorView: View {
             footer
         }
         .padding(.horizontal, c.isDocked ? 16 : 18 + ShelfShape.ear)
-        .padding(.top, c.isDocked ? 16 : 8)
+        .padding(.top, c.isDocked ? 16 : (c.notchHeight > 0 ? 0 : 8))
         .padding(.bottom, c.isDocked ? 16 : 18)
         .background(ShelfShape(docked: c.isDocked).fill(.black))
         .foregroundStyle(.white)
-        .modifier(Reveal(shown: c.revealed, docked: c.isDocked))
+        .modifier(Reveal(shown: c.revealed, docked: c.isDocked, from: c.revealFrom))
         .environment(\.colorScheme, .dark)
         .onHover(perform: actions.hoverChanged)
         .onChange(of: c.input) { c.keepLabel = false }
@@ -146,7 +147,8 @@ struct TranslatorView: View {
                        label: c.isDocked ? "Return to the notch" : "Dock to the side", action: actions.toggleDock)
             iconButton("slider.horizontal.3", label: "Settings", action: actions.openSettings)
         }
-        .frame(height: 32)
+        // Beside a notch, the top row fills the notch's band, level with the menu bar.
+        .frame(height: c.isDocked ? 32 : max(32, c.notchHeight))
     }
 
     private func iconButton(_ symbol: String, label: String, action: @escaping () -> Void) -> some View {

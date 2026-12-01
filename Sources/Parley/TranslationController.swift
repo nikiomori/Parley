@@ -20,6 +20,9 @@ final class TranslationController {
     var isDocked = UserDefaults.standard.bool(forKey: Pref.docked)
     /// Drives the panel's entrance and exit animation.
     var revealed = false
+    /// Height of the notch's band (0 without a notch), and the notch's size relative to the shelf.
+    var notchHeight: CGFloat = 0
+    var revealFrom = CGSize(width: 0.32, height: 0.12)
     /// Bumped to move keyboard focus into the editor.
     var focusRequest = 0
     private(set) var lastRoute = ""

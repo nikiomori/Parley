@@ -47,19 +47,6 @@ final class ShelfPanel: NSPanel {
     }
 }
 
-/// An invisible black strip over the camera housing that opens the shelf on hover.
-final class NotchHoverView: NSView {
-    var onEnter: (() -> Void)?
-
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        trackingAreas.forEach(removeTrackingArea)
-        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways], owner: self))
-    }
-
-    override func mouseEntered(with event: NSEvent) { onEnter?() }
-}
-
 /// Global shortcuts through Carbon: no package and no Accessibility permission needed.
 final class HotKeys {
     static let shared = HotKeys()

@@ -6,7 +6,7 @@ import SwiftUI
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     let controller = TranslationController()
     private let panel = ShelfPanel()
-    private var notchPanel: NSPanel?
+    private var mouseMonitors: [Any] = []
     private var statusItem: NSStatusItem?
     private var settingsWindow: NSWindow?
     private var openedByHover = false
@@ -82,7 +82,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             panel.level = .statusBar
             panel.setFrame(NSRect(x: frame.midX - width / 2, y: top - height, width: width, height: height), display: true)
         }
-        if let notchPanel, let notch = Self.notchRect(screen) { notchPanel.setFrame(notch, display: true) }
+        // The shelf grows from the notch's exact size, and its top row fills the notch's band.
+        let notch = Self.notchRect(screen)
+        let size = panel.frame.size
+        controller.notchHeight = notch?.height ?? 0
+        controller.revealFrom = notch.map { CGSize(width: $0.width / size.width, height: $0.height / size.height) }
+            ?? CGSize(width: 0.32, height: 0.12)
     }
 
     private func show(byHover: Bool = false) {
@@ -152,19 +157,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         return NSRect(x: frame.minX + left, y: frame.maxY - inset, width: frame.width - left - right, height: inset)
     }
 
+    /// Opens the shelf when the pointer reaches the notch. Watches pointer moves instead of putting a
+    /// window over the notch, so nothing is drawn there; mouse monitors need no permission.
     private func setUpNotchHover() {
-        guard let screen = Self.screen, let rect = Self.notchRect(screen) else { return }
-        let hoverPanel = NSPanel(contentRect: rect, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        hoverPanel.level = .statusBar
-        hoverPanel.backgroundColor = .black // hidden behind the camera housing
-        hoverPanel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
-        let view = NotchHoverView()
-        view.onEnter = { [unowned self] in
-            if UserDefaults.standard.bool(forKey: Pref.notchHover), !panel.isVisible { show(byHover: true) }
+        guard let screen = Self.screen, Self.notchRect(screen) != nil else { return }
+        let check: () -> Void = { [weak self] in
+            guard let self, UserDefaults.standard.bool(forKey: Pref.notchHover), !panel.isVisible,
+                  let screen = Self.screen, let notch = Self.notchRect(screen) else { return }
+            // The pointer stops at the top edge, which NSRect.contains leaves out.
+            if notch.insetBy(dx: 0, dy: -1).contains(NSEvent.mouseLocation) { show(byHover: true) }
         }
-        hoverPanel.contentView = view
-        hoverPanel.orderFrontRegardless()
-        notchPanel = hoverPanel
+        if let global = NSEvent.addGlobalMonitorForEvents(matching: .mouseMoved, handler: { _ in MainActor.assumeIsolated(check) }) {
+            mouseMonitors.append(global)
+        }
+        if let local = NSEvent.addLocalMonitorForEvents(matching: .mouseMoved, handler: { event in check(); return event }) {
+            mouseMonitors.append(local)
+        }
     }
 
     private func setUpStatusItem() {
@@ -190,17 +198,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     @objc func openSettings() {
         hide()
         if settingsWindow == nil {
-            let host = NSHostingController(rootView: SettingsView())
-            host.sizingOptions = .preferredContentSize // the window follows each tab's height
-            let window = NSWindow(contentViewController: host)
-            window.title = "Parley Settings"
-            window.styleMask = [.titled, .closable]
-            window.isReleasedWhenClosed = false
-            window.center()
-            settingsWindow = window
+            settingsWindow = SettingsWindow.make()
+            settingsWindow?.center()
+        }
+        if let tab = UserDefaults.standard.string(forKey: Pref.settingsTab), let settingsWindow {
+            SettingsWindow.select(tab, in: settingsWindow)
+            UserDefaults.standard.removeObject(forKey: Pref.settingsTab)
         }
         NSApp.activate()
         settingsWindow?.makeKeyAndOrderFront(nil)
+        // Don't start in the key field: it would open the Passwords suggestion straight away.
+        DispatchQueue.main.async { [weak self] in self?.settingsWindow?.makeFirstResponder(nil) }
     }
 
     private func mainMenu() -> NSMenu {
