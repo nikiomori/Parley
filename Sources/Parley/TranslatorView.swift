@@ -10,24 +10,38 @@ struct ShellActions {
     var hoverChanged: (Bool) -> Void
 }
 
+/// Monochrome: a black shell, the text you give on a dark card, the translation on a white one.
 enum Palette {
-    static let card = Color(red: 0.086, green: 0.086, blue: 0.094)
-    static let result = Color(red: 0.122, green: 0.122, blue: 0.133)
-    static let pill = Color(red: 0.11, green: 0.11, blue: 0.118)
-    static let pillHover = Color(red: 0.17, green: 0.17, blue: 0.18)
-    /// Buttons and fields on a card, a step lighter than the card itself.
-    static let raised = Color(red: 0.17, green: 0.17, blue: 0.18)
-    static let raisedHover = Color(red: 0.23, green: 0.23, blue: 0.24)
-    /// The chosen side of the Fast | Quality switch.
-    static let segment = Color(red: 0.33, green: 0.33, blue: 0.345)
-    /// Hairlines: the result bar, the divider before quick picks.
-    static let line = Color(red: 0.17, green: 0.17, blue: 0.18)
-    static let sub = Color(red: 0.6, green: 0.6, blue: 0.62)
-    static let amber = Color(red: 1, green: 0.77, blue: 0.42)
-    static let green = Color(red: 0.2, green: 0.78, blue: 0.35)
+    static let shell = Color.black
+    static let sourceCard = Color(white: 0.1)
+    static let targetCard = Color.white
+    /// Text and its quieter grey on the shell and the dark card.
+    static let ink = Color.white
+    static let inkSub = Color(white: 0.6)
+    /// The dotted rim of round buttons on the dark side.
+    static let outline = Color(white: 0.3)
+    /// Chips and buttons on the dark side.
+    static let chip = Color(white: 0.17)
+    static let chipHover = Color(white: 0.23)
+    static let amberLight = Color(red: 1, green: 0.77, blue: 0.42)
+
+    // On the white card.
+    static let cardInk = Color(white: 0.04)
+    static let pill = Color(white: 0.94)
+    static let pillHover = Color(white: 0.89)
+    static let raised = Color(white: 0.94)
+    static let raisedHover = Color(white: 0.89)
+    static let line = Color(white: 0.9)
+    static let sub = Color(white: 0.42)
+    static let amber = Color(red: 0.62, green: 0.36, blue: 0)
 }
 
-/// The black panel: a shelf growing from the notch, or a column docked to the side.
+private extension NLLanguage {
+    /// Two letters for a round chip: FR, EN, ZH.
+    var code: String { String(rawValue.prefix(2)).uppercased() }
+}
+
+/// The panel: a shelf growing from the notch, or a column docked to the side.
 nonisolated struct ShelfShape: Shape {
     static let ear: CGFloat = 16
     var docked: Bool
@@ -69,33 +83,38 @@ private struct Reveal: ViewModifier {
 struct Pill: ButtonStyle {
     var on = false
     var height: CGFloat = 36
-    /// Lighter grey, for buttons that sit on a card rather than on the black panel.
+    /// Kept for call sites; on the white card raised and plain look the same.
     var raised = false
+    /// For the dark side: grey on black, white when on.
+    var dark = false
 
     func makeBody(configuration: Configuration) -> some View {
-        PillBody(configuration: configuration, on: on, height: height, raised: raised)
+        PillBody(configuration: configuration, style: self)
     }
 }
 
 /// Pill look with the states a button needs: hover, pressed, disabled.
 private struct PillBody: View {
     let configuration: ButtonStyleConfiguration
-    let on: Bool
-    let height: CGFloat
-    let raised: Bool
+    let style: Pill
     @Environment(\.isEnabled) private var enabled
     @State private var hovering = false
 
     var body: some View {
         let lit = hovering && enabled
-        let fill = raised ? (lit ? Palette.raisedHover : Palette.raised) : (lit ? Palette.pillHover : Palette.pill)
+        let fill: Color = switch (style.dark, style.on) {
+        case (true, true): Color(white: lit ? 0.88 : 1)
+        case (true, false): lit ? Palette.chipHover : Palette.chip
+        case (false, true): Color(white: lit ? 0.2 : 0.04)
+        case (false, false): lit ? Palette.pillHover : Palette.pill
+        }
         configuration.label
             .font(.system(size: 13, weight: .semibold))
             .lineLimit(1)
             .padding(.horizontal, 14)
-            .frame(height: height)
-            .background(Capsule().fill(on ? Color(white: lit ? 0.9 : 1) : fill))
-            .foregroundStyle(on ? Color.black : Color(white: 0.86))
+            .frame(height: style.height)
+            .background(Capsule().fill(fill))
+            .foregroundStyle(style.on == style.dark ? Palette.cardInk : Color.white)
             .contentShape(Capsule())
             .opacity(enabled ? 1 : 0.38)
             .scaleEffect(configuration.isPressed ? 0.96 : 1)
@@ -105,39 +124,141 @@ private struct PillBody: View {
     }
 }
 
-/// One side of a two-way switch inside a capsule track: Fast | Quality, or the locked language pair.
-struct Segment: ButtonStyle {
-    var on: Bool
-    var height: CGFloat = 26
-    /// The chosen side is white (a target language) rather than grey (a model).
-    var white = false
+/// A round icon button: dark with a dotted rim on the shell, light grey on the white card.
+struct Round: ButtonStyle {
+    var dark = false
+    var size: CGFloat = 36
 
-    func makeBody(configuration: Configuration) -> some View {
-        SegmentBody(configuration: configuration, on: on, height: height, white: white)
+    func makeBody(configuration: Configuration) -> some View { RoundBody(configuration: configuration, style: self) }
+}
+
+private struct RoundBody: View {
+    let configuration: ButtonStyleConfiguration
+    let style: Round
+    @Environment(\.isEnabled) private var enabled
+    @State private var hovering = false
+
+    var body: some View {
+        let lit = hovering && enabled
+        configuration.label
+            .font(.system(size: 13, weight: .medium))
+            .foregroundStyle(style.dark ? Palette.ink : Palette.cardInk)
+            .frame(width: style.size, height: style.size)
+            .background(Circle().fill(style.dark ? (lit ? Palette.chipHover : Palette.sourceCard) : (lit ? Palette.pillHover : Palette.pill)))
+            .overlay(Circle().strokeBorder(style.dark ? Palette.outline : .clear, style: StrokeStyle(lineWidth: 1, dash: [2, 2])))
+            .contentShape(Circle())
+            .opacity(enabled ? 1 : 0.4)
+            .scaleEffect(configuration.isPressed ? 0.94 : 1)
+            .onHover { hovering = $0 }
+            .animation(.easeOut(duration: 0.12), value: lit)
     }
+}
+
+/// A language as its two-letter code in a circle, black when it's the target.
+private struct Code: ButtonStyle {
+    var on: Bool
+    var size: CGFloat
+
+    func makeBody(configuration: Configuration) -> some View { CodeBody(configuration: configuration, style: self) }
+}
+
+private struct CodeBody: View {
+    let configuration: ButtonStyleConfiguration
+    let style: Code
+    @State private var hovering = false
+
+    var body: some View {
+        configuration.label
+            .font(.system(size: 12, weight: .bold))
+            .frame(width: style.size, height: style.size)
+            .background(Circle().fill(style.on ? Palette.cardInk : hovering ? Palette.pillHover : Palette.pill))
+            .foregroundStyle(style.on ? Color.white : Palette.cardInk)
+            .contentShape(Circle())
+            .scaleEffect(configuration.isPressed ? 0.92 : 1)
+            .onHover { hovering = $0 }
+            .animation(.easeOut(duration: 0.15), value: style.on)
+            .animation(.easeOut(duration: 0.12), value: hovering)
+    }
+}
+
+/// One side of Fast | Quality. The white thumb slides between the sides.
+private struct Segment: ButtonStyle {
+    var on: Bool
+    var thumb: Namespace.ID
+
+    func makeBody(configuration: Configuration) -> some View { SegmentBody(configuration: configuration, style: self) }
 }
 
 private struct SegmentBody: View {
     let configuration: ButtonStyleConfiguration
-    let on: Bool
-    let height: CGFloat
-    let white: Bool
+    let style: Segment
     @State private var hovering = false
 
     var body: some View {
-        let fill = on ? (white ? Color.white : Palette.segment) : (hovering ? Palette.pillHover : .clear)
         configuration.label
-            .font(.system(size: white ? 13 : 12.5, weight: .semibold))
+            .font(.system(size: 12.5, weight: .semibold))
             .lineLimit(1)
             .padding(.horizontal, 13)
-            .frame(height: height)
-            .background(Capsule().fill(fill))
-            .foregroundStyle(on && white ? Color.black : (on || hovering ? Color.white : Palette.sub))
+            .frame(height: 26)
+            .background {
+                if style.on { Capsule().fill(Color.white).matchedGeometryEffect(id: "model", in: style.thumb) }
+            }
+            .foregroundStyle(style.on ? Palette.cardInk : hovering ? Palette.ink : Palette.inkSub)
             .contentShape(Capsule())
             .scaleEffect(configuration.isPressed ? 0.96 : 1)
             .onHover { hovering = $0 }
-            .animation(.easeOut(duration: 0.12), value: on)
             .animation(.easeOut(duration: 0.12), value: hovering)
+    }
+}
+
+/// Translate, set into a cut-out where the two cards meet.
+private struct Bridge: ButtonStyle {
+    var next: Bool
+    var streaming: Bool
+
+    func makeBody(configuration: Configuration) -> some View { BridgeBody(configuration: configuration, style: self) }
+}
+
+private struct BridgeBody: View {
+    let configuration: ButtonStyleConfiguration
+    let style: Bridge
+    @Environment(\.isEnabled) private var enabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var hovering = false
+    @State private var spin = false
+
+    var body: some View {
+        let lit = style.next || style.streaming
+        configuration.label
+            .foregroundStyle(lit ? Palette.cardInk : Palette.ink)
+            .frame(width: 50, height: 50)
+            .background(Circle().fill(lit ? Color.white : Palette.sourceCard))
+            .overlay {
+                if style.streaming {
+                    Circle().trim(from: 0, to: 0.28)
+                        .stroke(Palette.cardInk, style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
+                        .padding(4)
+                        .rotationEffect(.degrees(spin ? 360 : 0))
+                        .onAppear {
+                            guard !reduceMotion else { return }
+                            withAnimation(.linear(duration: 0.9).repeatForever(autoreverses: false)) { spin = true }
+                        }
+                        .onDisappear { spin = false }
+                } else {
+                    Circle().strokeBorder(lit ? Palette.cardInk.opacity(0.85) : Palette.outline,
+                                          style: StrokeStyle(lineWidth: 1, dash: lit ? [] : [2, 2]))
+                        .padding(4)
+                }
+            }
+            .opacity(enabled ? 1 : 0.45)
+            .scaleEffect(configuration.isPressed ? 0.92 : hovering && enabled ? 1.05 : 1)
+            .padding(6)
+            .background(Circle().fill(Palette.shell))
+            .contentShape(Circle())
+            .onHover { hovering = $0 }
+            .animation(.spring(response: 0.25, dampingFraction: 0.7), value: hovering)
+            .animation(.easeOut(duration: 0.08), value: configuration.isPressed)
+            .animation(.easeOut(duration: 0.2), value: lit)
     }
 }
 
@@ -147,6 +268,7 @@ struct TranslatorView: View {
     @AppStorage(Pref.pasteToTranslate) private var pasteToTranslate = false
     @AppStorage(Pref.lockCodes) private var lockCodes = Pref.defaultLock
     @State private var flash: String?
+    @Namespace private var thumbs
 
     private func say(_ message: String) {
         flash = message
@@ -160,15 +282,14 @@ struct TranslatorView: View {
         let r = c.resolution
         VStack(spacing: 12) {
             header
-            languages(r)
             cards(r)
         }
-        .padding(.horizontal, c.isDocked ? 16 : 18 + ShelfShape.ear)
-        .padding(.top, c.isDocked ? 16 : (c.notchHeight > 0 ? 0 : 8))
-        .padding(.bottom, c.isDocked ? 16 : 18)
+        .padding(.horizontal, c.isDocked ? 14 : 14 + ShelfShape.ear)
+        .padding(.top, c.isDocked ? 14 : (c.notchHeight > 0 ? 0 : 8))
+        .padding(.bottom, 14)
         .background(qualityShortcut)
-        .background(ShelfShape(docked: c.isDocked).fill(.black))
-        .foregroundStyle(.white)
+        .background(ShelfShape(docked: c.isDocked).fill(Palette.shell))
+        .foregroundStyle(Palette.ink)
         .modifier(Reveal(shown: c.revealed, docked: c.isDocked, from: c.revealFrom))
         .environment(\.colorScheme, .dark)
         .onHover(perform: actions.hoverChanged)
@@ -187,185 +308,112 @@ struct TranslatorView: View {
     private var header: some View {
         HStack(spacing: 8) {
             Image(systemName: "character.bubble.fill")
-                .font(.system(size: 13, weight: .bold))
-                .foregroundStyle(.black)
-                .frame(width: 22, height: 22)
-                .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(.white))
+                .font(.system(size: 11, weight: .bold))
+                .foregroundStyle(Palette.cardInk)
+                .frame(width: 24, height: 24)
+                .background(Circle().fill(Color.white))
             Text("Parley").font(.system(size: 15, weight: .semibold))
             Spacer(minLength: c.isDocked ? 8 : 240) // keeps the camera housing clear
             modelSwitch
-            iconButton(c.isDocked ? "menubar.arrow.up.rectangle" : "sidebar.right",
-                       label: c.isDocked ? "Return to the notch" : "Dock to the side", action: actions.toggleDock)
-            iconButton("slider.horizontal.3", label: "Settings", action: actions.openSettings)
+            Button(action: actions.toggleDock) {
+                Image(systemName: c.isDocked ? "menubar.arrow.up.rectangle" : "sidebar.right")
+            }
+            .buttonStyle(Round(dark: true, size: 30))
+            .help(c.isDocked ? "Return to the notch" : "Dock to the side")
+            .accessibilityLabel(c.isDocked ? "Return to the notch" : "Dock to the side")
+            Button(action: actions.openSettings) { Image(systemName: "slider.horizontal.3") }
+                .buttonStyle(Round(dark: true, size: 30))
+                .help("Settings")
+                .accessibilityLabel("Settings")
         }
         // Beside a notch, the top row fills the notch's band, level with the menu bar.
         .frame(height: c.isDocked ? 32 : max(32, c.notchHeight))
     }
 
-    /// Fast | Quality: grey, so the white fill is left for the target language and the next action.
     private var modelSwitch: some View {
-        let height: CGFloat = c.isDocked ? 24 : 26
-        return HStack(spacing: 0) {
+        HStack(spacing: 0) {
             Button("Fast") { c.useQuality = false }
-                .buttonStyle(Segment(on: !c.useQuality, height: height))
+                .buttonStyle(Segment(on: !c.useQuality, thumb: thumbs))
                 .help(Route.load(.fast).label)
                 .accessibilityAddTraits(c.useQuality ? [] : .isSelected)
             Button("Quality") { c.useQuality = true }
-                .buttonStyle(Segment(on: c.useQuality, height: height))
+                .buttonStyle(Segment(on: c.useQuality, thumb: thumbs))
                 .help(Route.load(.quality).label)
                 .accessibilityAddTraits(c.useQuality ? .isSelected : [])
         }
-        .padding(3)
-        .background(Capsule().fill(Palette.pill))
+        .padding(2)
+        .background(Capsule().fill(Palette.sourceCard))
+        .overlay(Capsule().strokeBorder(Palette.outline, style: StrokeStyle(lineWidth: 1, dash: [2, 2])))
+        .animation(.snappy(duration: 0.3), value: c.useQuality)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Model")
     }
 
-    private func iconButton(_ symbol: String, label: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: symbol).font(.system(size: 13, weight: .medium))
-                .frame(width: 30, height: 30)
-                .background(Circle().fill(Palette.pill))
-                .contentShape(Circle())
-        }
-        .buttonStyle(.plain)
-        .help(label)
-        .accessibilityLabel(label)
-    }
-
-    // MARK: Languages
-
-    @ViewBuilder
-    private func languages(_ r: LanguageResolver.Result) -> some View {
-        if c.isDocked {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 8) { rowLabel("From"); source(menu: r) }
-                HStack(spacing: 6) { rowLabel("To"); targets(r) }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-        } else {
-            HStack(spacing: 8) {
-                source(menu: r)
-                Image(systemName: "arrow.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(Palette.sub)
-                    .padding(.horizontal, 2)
-                targets(r)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-    }
-
-    private func rowLabel(_ text: String) -> some View {
-        Text(text).font(.system(size: 12, weight: .semibold)).foregroundStyle(Palette.sub)
-            .frame(width: 34, alignment: .leading)
-    }
-
-    /// The source pill, and when the text isn't in the labelled language, the way to keep the label.
-    private func source(menu r: LanguageResolver.Result) -> some View {
-        let mismatch = r.mismatch && !c.keepLabel && c.canTranslate
-        let treat = c.sourceLabel.map { label in
-            Button("Treat as \(label.displayName)") { c.keepLabel = true }
-                .buttonStyle(Pill())
-                .help("The text reads as \(r.from.displayName). Translate it as \(label.displayName) anyway.")
-        }
-        return ViewThatFits(in: .horizontal) {
-            HStack(spacing: 8) { sourceMenu(r); if mismatch { treat } }
-            VStack(alignment: .leading, spacing: 6) { sourceMenu(r); if mismatch { treat } }
-        }
-    }
-
-    private func sourceMenu(_ r: LanguageResolver.Result) -> some View {
-        let empty = !c.canTranslate
-        let mismatch = r.mismatch && !c.keepLabel
-        let name = empty ? (c.sourceLabel?.displayName ?? "Auto-detect") : r.from.displayName
-        let detail = empty ? "" : mismatch ? "not \(c.sourceLabel?.displayName ?? "")" : (r.detected != nil ? "detected" : "chosen")
-        let dot = empty ? Color(white: 0.4) : mismatch ? Palette.amber : Palette.green
-        return Menu {
-            Button("Auto-detect") { c.sourceLabel = nil; c.keepLabel = false }
-            Divider()
-            ForEach(NLLanguage.common, id: \.self) { lang in
-                Button(lang.displayName) { c.sourceLabel = lang; c.keepLabel = false }
-            }
-        } label: {
-            HStack(spacing: 8) {
-                Circle().fill(dot).frame(width: 8, height: 8)
-                Text(name).font(.system(size: 13, weight: .semibold))
-                if !detail.isEmpty {
-                    Text(detail).font(.system(size: 12.5)).foregroundStyle(mismatch ? Palette.amber : Palette.sub)
-                }
-                Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold)).foregroundStyle(Palette.sub)
-            }
-            .padding(.leading, 14).padding(.trailing, 12)
-            .frame(height: 36)
-            .background(Capsule().fill(Palette.pill))
-            .overlay(Capsule().strokeBorder(mismatch && !empty ? Palette.amber : .clear, lineWidth: 1.5))
-            .contentShape(Capsule())
-        }
-        .menuStyle(.button)
-        .buttonStyle(.plain)
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .accessibilityLabel("Source language: \(name) \(detail)")
-    }
-
-    /// The locked pair as one joined control, then quick picks after a divider, then the rest in a menu.
-    private func targets(_ r: LanguageResolver.Result) -> some View {
-        _ = lockCodes // re-render when the lock changes in Settings
-        let locked = Pref.lock
-        var picks = c.isDocked ? [] : Array(NLLanguage.common.filter { !locked.contains($0) }.prefix(3))
-        if !locked.contains(r.to), !picks.contains(r.to) { picks.append(r.to) }
-        let others = NLLanguage.common.filter { !locked.contains($0) && !picks.contains($0) }
-        let choose = { (lang: NLLanguage) in c.manualTarget = lang == c.manualTarget ? nil : lang }
-        return HStack(spacing: 6) {
-            HStack(spacing: 2) {
-                Image(systemName: "lock.fill").font(.system(size: 9, weight: .bold)).foregroundStyle(Palette.sub)
-                    .padding(.leading, 9).padding(.trailing, 3)
-                ForEach(locked, id: \.self) { lang in
-                    Button(lang.displayName) { choose(lang) }
-                        .buttonStyle(Segment(on: lang == r.to, height: 30, white: true))
-                        .accessibilityAddTraits(lang == r.to ? .isSelected : [])
-                }
-            }
-            .padding(3)
-            .background(Capsule().fill(Palette.pill))
-            .help("Language lock: \(locked[0].displayName) and \(locked[1].displayName)")
-            if !picks.isEmpty {
-                Rectangle().fill(Palette.line).frame(width: 1, height: 20).padding(.horizontal, 2)
-                ForEach(picks, id: \.self) { lang in
-                    Button(lang.displayName) { choose(lang) }
-                        .buttonStyle(Pill(on: lang == r.to))
-                        .accessibilityAddTraits(lang == r.to ? .isSelected : [])
-                }
-            }
-            Menu {
-                ForEach(others, id: \.self) { lang in Button(lang.displayName) { c.manualTarget = lang } }
-            } label: {
-                Image(systemName: "plus").font(.system(size: 13, weight: .semibold))
-                    .frame(width: 36, height: 36)
-                    .background(Circle().fill(Palette.pill))
-                    .contentShape(Circle())
-            }
-            .menuStyle(.button)
-            .buttonStyle(.plain)
-            .menuIndicator(.hidden)
-            .fixedSize()
-            .accessibilityLabel("More languages")
-        }
-    }
-
     // MARK: Cards
 
+    /// The text on a dark card, the translation on white, Translate where they meet.
     private func cards(_ r: LanguageResolver.Result) -> some View {
         let layout = c.isDocked ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(spacing: 10))
         return layout {
-            input
-            result
+            source(r)
+            target(r)
         }
+        .overlay { bridge } // both cards take an equal share, so the centre is where they meet
         .frame(maxHeight: .infinity)
     }
 
-    /// The text to translate, with its Translate button.
-    private var input: some View {
-        VStack(alignment: .leading, spacing: 8) {
+    /// Clear of the bridge, on the side of each card that meets it.
+    private var bridgeRoom: CGFloat { 30 }
+
+    private var bridge: some View {
+        let streaming = c.phase == .streaming
+        let next = c.canTranslate && !c.isTranslated && c.keyProvider == nil && c.planNotice == nil
+        return Button {
+            streaming ? c.stop() : c.translate()
+        } label: {
+            Image(systemName: streaming ? "stop.fill" : c.isDocked ? "arrow.down" : "arrow.right")
+                .font(.system(size: streaming ? 13 : 17, weight: .semibold))
+        }
+        .buttonStyle(Bridge(next: next, streaming: streaming))
+        .keyboardShortcut(.return, modifiers: .command)
+        .disabled(!c.canTranslate && !streaming)
+        .help(streaming ? "Stop (esc)" : "Translate (⌘↩). With the Quality model: ⌥⌘↩")
+        .accessibilityLabel(streaming ? "Stop" : "Translate")
+    }
+
+    private func chip(caption: String, name: String, code: String, dark: Bool, warn: Bool = false) -> some View {
+        let warnColor = dark ? Palette.amberLight : Palette.amber
+        return HStack(spacing: 9) {
+            Text(code).font(.system(size: 11, weight: .bold))
+                .frame(width: 30, height: 30)
+                .background(Circle().fill(dark ? Color.white : Palette.cardInk))
+                .foregroundStyle(dark ? Palette.cardInk : Color.white)
+            VStack(alignment: .leading, spacing: 0) {
+                Text(caption).font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(warn ? warnColor : dark ? Palette.inkSub : Palette.sub)
+                Text(name).font(.system(size: 13, weight: .semibold))
+            }
+            Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold))
+                .foregroundStyle(dark ? Palette.inkSub : Palette.sub)
+                .padding(.leading, 4)
+        }
+        .padding(.leading, 5).padding(.trailing, 14)
+        .frame(height: 40)
+        .background(Capsule().fill(dark ? Palette.chip : Palette.pill))
+        .overlay(Capsule().strokeBorder(warn ? warnColor : .clear, lineWidth: 1.5))
+        .foregroundStyle(dark ? Palette.ink : Palette.cardInk)
+        .contentShape(Capsule())
+    }
+
+    // MARK: Source
+
+    private func source(_ r: LanguageResolver.Result) -> some View {
+        let mismatch = r.mismatch && !c.keepLabel && c.canTranslate
+        return VStack(alignment: .leading, spacing: 14) {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) { sourceMenu(r); if mismatch { treatAs(r) } }
+                VStack(alignment: .leading, spacing: 6) { sourceMenu(r); if mismatch { treatAs(r) } }
+            }
             ZStack(alignment: .topLeading) {
                 MarkdownEditor(
                     text: $c.input, focusRequest: c.focusRequest,
@@ -373,40 +421,112 @@ struct TranslatorView: View {
                     onEscape: actions.escape)
                 if c.input.isEmpty {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("Paste, type or drop text").font(.system(size: 22, weight: .bold))
+                        Text("Paste, type or drop text").font(.system(size: 17))
                         Text(pasteToTranslate ? "Pasting into this empty field translates right away." : "Markdown is kept, from headings to tables.")
-                            .font(.system(size: 14)).foregroundStyle(Palette.sub)
+                            .font(.system(size: 13))
                     }
-                    .padding(.leading, 5) // clear of the insertion point
+                    .foregroundStyle(Palette.inkSub)
                     .allowsHitTesting(false)
                 }
             }
-            HStack {
-                Spacer()
-                translateButton
-            }
+            .padding(.horizontal, 4)
         }
-        .padding(.horizontal, 18).padding(.top, 16).padding(.bottom, 12)
+        .padding(.leading, 12).padding(.top, 12)
+        .padding(.trailing, c.isDocked ? 12 : bridgeRoom)
+        .padding(.bottom, c.isDocked ? bridgeRoom : 14)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Palette.card))
+        .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Palette.sourceCard))
     }
 
-    /// White when translating is the next step; grey once this text is translated (Copy leads then),
-    /// or while a key or sign-in is needed first.
-    private var translateButton: some View {
-        let streaming = c.phase == .streaming
-        let next = streaming || (c.canTranslate && !c.isTranslated && c.keyProvider == nil && c.planNotice == nil)
-        return Button {
-            streaming ? c.stop() : c.translate()
-        } label: {
-            HStack(spacing: 10) {
-                Text(streaming ? "Stop" : "Translate").font(.system(size: 14, weight: .semibold))
-                Text(streaming ? "esc" : "⌘↩").font(.system(size: 12, design: .monospaced)).opacity(0.6)
+    private func treatAs(_ r: LanguageResolver.Result) -> some View {
+        let label = c.sourceLabel?.displayName ?? ""
+        return Button("Treat as \(label)") { c.keepLabel = true }
+            .buttonStyle(Pill(height: 32, dark: true))
+            .help("The text reads as \(r.from.displayName). Translate it as \(label) anyway.")
+    }
+
+    /// The source chip: what the text is in, and how that was decided. A menu labels it by hand.
+    private func sourceMenu(_ r: LanguageResolver.Result) -> some View {
+        let empty = !c.canTranslate
+        let mismatch = r.mismatch && !c.keepLabel && !empty
+        let lang = empty ? c.sourceLabel : r.from
+        let name = lang?.displayName ?? "Auto-detect"
+        let caption = mismatch ? "Not \(c.sourceLabel?.displayName ?? "")" : (!empty && r.detected != nil) ? "Detected" : "From"
+        return Menu {
+            Button("Auto-detect") { c.sourceLabel = nil; c.keepLabel = false }
+            Divider()
+            ForEach(NLLanguage.common, id: \.self) { lang in
+                Button(lang.displayName) { c.sourceLabel = lang; c.keepLabel = false }
             }
+        } label: {
+            chip(caption: caption, name: name, code: lang?.code ?? "Aa", dark: true, warn: mismatch)
         }
-        .buttonStyle(Pill(on: next, height: 36, raised: true))
-        .keyboardShortcut(.return, modifiers: .command)
-        .disabled(!c.canTranslate && !streaming)
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .accessibilityLabel("Source language: \(name), \(caption)")
+    }
+
+    // MARK: Target
+
+    private func target(_ r: LanguageResolver.Result) -> some View {
+        let showsBar = c.planNotice == nil && c.keyProvider == nil && (c.phase == .streaming || !c.output.isEmpty)
+        return VStack(alignment: .leading, spacing: 14) {
+            targetRow(r)
+            resultContent
+                .padding(.horizontal, 4)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            if showsBar { bar.padding(.leading, 4) }
+        }
+        .padding(.trailing, 12).padding(.bottom, 12)
+        .padding(.leading, c.isDocked ? 12 : bridgeRoom)
+        .padding(.top, c.isDocked ? bridgeRoom : 12)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Palette.targetCard))
+        .foregroundStyle(Palette.cardInk)
+        .environment(\.colorScheme, .light)
+    }
+
+    /// The target chip with every language in its menu, then the locked pair and quick picks as codes.
+    private func targetRow(_ r: LanguageResolver.Result) -> some View {
+        _ = lockCodes // re-render when the lock changes in Settings
+        let locked = Pref.lock
+        var picks = c.isDocked ? [] : Array(NLLanguage.common.filter { !locked.contains($0) }.prefix(2))
+        if !locked.contains(r.to), !picks.contains(r.to) { picks.append(r.to) }
+        let choose = { (lang: NLLanguage) in c.manualTarget = lang == c.manualTarget ? nil : lang }
+        let code = { (lang: NLLanguage, size: CGFloat) in
+            Button(lang.code) { choose(lang) }
+                .buttonStyle(Code(on: lang == r.to, size: size))
+                .help(lang.displayName)
+                .accessibilityLabel(lang.displayName)
+                .accessibilityAddTraits(lang == r.to ? .isSelected : [])
+        }
+        return HStack(spacing: 6) {
+            // The chip is drawn under a clear menu: a menu's own label comes out faded on a card whose scheme differs from the panel's.
+            chip(caption: "To", name: r.to.displayName, code: r.to.code, dark: false)
+                .overlay {
+                    Menu {
+                        ForEach(NLLanguage.common, id: \.self) { lang in Button(lang.displayName) { c.manualTarget = lang } }
+                    } label: {
+                        Color.clear.contentShape(Capsule())
+                    }
+                    .menuStyle(.button)
+                    .buttonStyle(.plain)
+                    .menuIndicator(.hidden)
+                    .accessibilityLabel("Target language: \(r.to.displayName)")
+                }
+            Spacer(minLength: 6)
+            HStack(spacing: 3) {
+                Image(systemName: "lock.fill").font(.system(size: 8, weight: .bold)).foregroundStyle(Palette.sub)
+                    .padding(.horizontal, 6)
+                ForEach(locked, id: \.self) { code($0, 34) }
+            }
+            .padding(3)
+            .background(Capsule().fill(Palette.pill))
+            .help("Language lock: \(locked[0].displayName) and \(locked[1].displayName)")
+            ForEach(picks, id: \.self) { code($0, 40) }
+        }
     }
 
     @ViewBuilder
@@ -439,19 +559,6 @@ struct TranslatorView: View {
         }
     }
 
-    /// The translation, and below it a bar with what it took and what to do with it.
-    private var result: some View {
-        let showsBar = c.planNotice == nil && c.keyProvider == nil && (c.phase == .streaming || !c.output.isEmpty)
-        return VStack(alignment: .leading, spacing: 10) {
-            resultContent
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            if showsBar { bar }
-        }
-        .padding(.horizontal, 18).padding(.top, 16).padding(.bottom, 12)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Palette.result))
-    }
-
     private func shortcut(_ title: String, _ keys: String) -> some View {
         HStack {
             Text(title).foregroundStyle(Palette.sub)
@@ -459,8 +566,17 @@ struct TranslatorView: View {
             if HotKeys.shared.taken.contains(keys) {
                 Text("taken by another app").font(.system(size: 12)).foregroundStyle(Palette.amber)
             }
-            Text(keys).font(.system(size: 13, design: .monospaced))
-                .strikethrough(HotKeys.shared.taken.contains(keys), color: Palette.amber)
+            HStack(spacing: 3) {
+                ForEach(keys.split(separator: " ").map(String.init), id: \.self) { key in
+                    Text(key).font(.system(size: 11.5, weight: .medium))
+                        .strikethrough(HotKeys.shared.taken.contains(keys), color: Palette.amber)
+                        .frame(minWidth: 22, minHeight: 22)
+                        .padding(.horizontal, key.count > 1 ? 6 : 0)
+                        .background(Capsule().fill(Palette.pill))
+                }
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(keys)
         }
         .font(.system(size: 13.5))
     }
@@ -498,7 +614,6 @@ struct TranslatorView: View {
                 }
                 .foregroundStyle(Palette.amber)
             }
-            Rectangle().fill(Palette.line).frame(height: 1)
             HStack(spacing: 6) {
                 VStack(alignment: .leading, spacing: 2) {
                     if onPlan {
@@ -516,7 +631,7 @@ struct TranslatorView: View {
                             Text(c.isDocked ? String(status.tail.dropFirst(3)) : status.tail).lineLimit(1).fixedSize()
                         }
                     }
-                    .font(.system(size: 12, design: .monospaced)).foregroundStyle(Palette.sub)
+                    .font(.system(size: 12).monospacedDigit()).foregroundStyle(Palette.sub)
                     .help(done ? (c.lastUsage.flatMap(Pricing.breakdown) ?? "") : "")
                 }
                 Spacer(minLength: 8)
@@ -546,7 +661,7 @@ struct TranslatorView: View {
         Button(action: action) {
             Image(systemName: symbol).font(.system(size: 13, weight: .semibold))
         }
-        .buttonStyle(Pill(height: 34, raised: true))
+        .buttonStyle(Round(size: 34))
         .help(label)
         .accessibilityLabel(label)
     }
@@ -585,7 +700,7 @@ struct KeyEntry: View {
                     Label("Get a key", systemImage: "arrow.up.right").labelStyle(TrailingIcon())
                 }
                 .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(.white)
+                .foregroundStyle(Palette.cardInk)
             }
             Spacer(minLength: 8)
             Rectangle().fill(Palette.line).frame(height: 1)

@@ -8,6 +8,11 @@ enum MarkdownStyle {
     static let marker = NSColor(white: 0.45, alpha: 1)
     static let quote = NSColor(white: 0.74, alpha: 1)
     static let codeBackground = NSColor(white: 0.17, alpha: 1)
+    /// The translation is shown on a white card: dark ink, the same roles.
+    static let paperInk = NSColor(white: 0.04, alpha: 1)
+    static let paperMarker = NSColor(white: 0.5, alpha: 1)
+    static let paperQuote = NSColor(white: 0.36, alpha: 1)
+    static let paperCode = NSColor(white: 0.94, alpha: 1)
 
     private static func regex(_ pattern: String) -> NSRegularExpression {
         try! NSRegularExpression(pattern: pattern, options: [.anchorsMatchLines])
@@ -61,11 +66,11 @@ enum MarkdownStyle {
 }
 
 enum MarkdownRender {
-    /// Renders Markdown with Foundation's parser. `forDisplay` uses white text for the black panel;
+    /// Renders Markdown with Foundation's parser. `forDisplay` uses dark ink for the white card;
     /// without it, colours are left to the app the text is pasted into.
     static func attributed(_ markdown: String, forDisplay: Bool = true) -> NSAttributedString {
-        let ink: NSColor = forDisplay ? .white : .textColor
-        let quoteInk: NSColor = forDisplay ? MarkdownStyle.quote : .secondaryLabelColor
+        let ink: NSColor = forDisplay ? MarkdownStyle.paperInk : .textColor
+        let quoteInk: NSColor = forDisplay ? MarkdownStyle.paperQuote : .secondaryLabelColor
         let paragraph = NSMutableParagraphStyle()
         paragraph.paragraphSpacing = 6
         paragraph.lineHeightMultiple = 1.1
@@ -107,7 +112,7 @@ enum MarkdownRender {
                     font = .systemFont(ofSize: level == 1 ? 21 : level == 2 ? 19 : 17, weight: .bold)
                 case .codeBlock:
                     font = MarkdownStyle.mono
-                    attrs[.backgroundColor] = MarkdownStyle.codeBackground
+                    attrs[.backgroundColor] = MarkdownStyle.paperCode
                 case .blockQuote:
                     attrs[.foregroundColor] = quoteInk
                 default:
@@ -134,7 +139,7 @@ enum MarkdownRender {
             if let inline = run.inlinePresentationIntent {
                 if inline.contains(.code) {
                     font = MarkdownStyle.mono
-                    attrs[.backgroundColor] = MarkdownStyle.codeBackground
+                    attrs[.backgroundColor] = MarkdownStyle.paperCode
                 }
                 if inline.contains(.stronglyEmphasized) { font = NSFontManager.shared.convert(font, toHaveTrait: .boldFontMask) }
                 if inline.contains(.emphasized) { font = NSFontManager.shared.convert(font, toHaveTrait: .italicFontMask) }
@@ -145,7 +150,7 @@ enum MarkdownRender {
 
             if !prefix.isEmpty {
                 var prefixAttrs = base
-                prefixAttrs[.foregroundColor] = forDisplay ? MarkdownStyle.marker : NSColor.secondaryLabelColor
+                prefixAttrs[.foregroundColor] = forDisplay ? MarkdownStyle.paperMarker : NSColor.secondaryLabelColor
                 out.append(NSAttributedString(string: prefix, attributes: prefixAttrs))
             }
             out.append(NSAttributedString(string: String(parsed[run.range].characters), attributes: attrs))

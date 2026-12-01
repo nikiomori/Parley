@@ -99,7 +99,7 @@ struct MarkdownOutput: NSViewRepresentable {
         let textView = NSTextView(usingTextLayoutManager: false)
         textView.isEditable = false
         textView.isSelectable = true
-        textView.linkTextAttributes = [.foregroundColor: NSColor(red: 0.6, green: 0.76, blue: 1, alpha: 1), .cursor: NSCursor.pointingHand]
+        textView.linkTextAttributes = [.foregroundColor: NSColor(red: 0.1, green: 0.38, blue: 0.85, alpha: 1), .cursor: NSCursor.pointingHand]
         textView.setAccessibilityLabel("Translation")
         return scrolling(textView)
     }
