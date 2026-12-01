@@ -22,14 +22,27 @@ enum Keychain {
         return data
     }
 
-    /// nil deletes the entry.
-    static func saveData(_ data: Data?, account: String) {
+    /// nil deletes the entry. False when Keychain refused; the old value is then still there.
+    /// Updates in place rather than delete-then-add, so a failed write can't lose the old key.
+    @discardableResult
+    static func saveData(_ data: Data?, account: String) -> Bool {
+        cache[account] = nil // until this succeeds, the next read asks Keychain
+        let status: OSStatus
+        if let data {
+            var result = SecItemUpdate(query(account) as CFDictionary, [kSecValueData as String: data] as CFDictionary)
+            if result == errSecItemNotFound {
+                var item = query(account)
+                item[kSecValueData as String] = data
+                result = SecItemAdd(item as CFDictionary, nil)
+            }
+            status = result
+        } else {
+            let result = SecItemDelete(query(account) as CFDictionary)
+            status = result == errSecItemNotFound ? errSecSuccess : result
+        }
+        guard status == errSecSuccess else { return false }
         cache[account] = .some(data)
-        SecItemDelete(query(account) as CFDictionary)
-        guard let data else { return }
-        var item = query(account)
-        item[kSecValueData as String] = data
-        SecItemAdd(item as CFDictionary, nil)
+        return true
     }
 
     static func read(_ provider: Provider) -> String? {
@@ -37,7 +50,8 @@ enum Keychain {
     }
 
     /// An empty key deletes the stored one.
-    static func save(_ key: String, for provider: Provider) {
+    @discardableResult
+    static func save(_ key: String, for provider: Provider) -> Bool {
         saveData(key.isEmpty ? nil : Data(key.utf8), account: provider.rawValue)
     }
 }

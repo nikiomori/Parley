@@ -267,6 +267,11 @@ struct TranslatorView: View {
     let actions: ShellActions
     @AppStorage(Pref.pasteToTranslate) private var pasteToTranslate = false
     @AppStorage(Pref.lockCodes) private var lockCodes = Pref.defaultLock
+    // Route.load reads these; watched so the Fast/Quality labels follow changes made in Settings.
+    @AppStorage(Pref.provider(.fast)) private var fastProvider = ""
+    @AppStorage(Pref.provider(.quality)) private var qualityProvider = ""
+    @AppStorage(Pref.fastModel) private var fastModel = ""
+    @AppStorage(Pref.qualityModel) private var qualityModel = ""
     @State private var flash: String?
     @Namespace private var thumbs
 
@@ -279,6 +284,7 @@ struct TranslatorView: View {
     }
 
     var body: some View {
+        let _ = (fastProvider, qualityProvider, fastModel, qualityModel)
         let r = c.resolution
         VStack(spacing: 12) {
             header
@@ -539,11 +545,15 @@ struct TranslatorView: View {
                 c.keyProvider = nil
                 if c.canTranslate { c.translate() }
             }
-        } else if case .failed(let message) = c.phase {
+        } else if case .failed(let message) = c.phase, c.output.isEmpty {
             VStack(alignment: .leading, spacing: 10) {
                 Text(message).font(.system(size: 15, weight: .semibold)).fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: 6) {
-                    Button("Retry") { c.translate() }.buttonStyle(Pill(on: true))
+                    Button("Retry") { c.translate(quality: c.lastWasQuality) }.buttonStyle(Pill(on: true))
+                    if !c.lastWasQuality {
+                        Button("Try Quality") { c.translate(quality: true) }.buttonStyle(Pill(raised: true))
+                            .help(Route.load(.quality).label)
+                    }
                     Button("Change model", action: actions.openSettings).buttonStyle(Pill(raised: true))
                 }
             }
@@ -603,16 +613,16 @@ struct TranslatorView: View {
         let onPlan = Route.load(c.useQuality ? .quality : .fast).provider == .chatGPT && ChatGPTAccount.session != nil
         return VStack(alignment: .leading, spacing: 8) {
             // On a line of its own, so a long status can't truncate it away.
-            if c.cutOff && done {
-                HStack(spacing: 8) {
-                    Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 11))
-                    Text("Cut off at the model's output limit.").font(.system(size: 12.5))
-                    Spacer(minLength: 4)
+            if case .failed(let message) = c.phase {
+                warning("Stopped partway: \(message)") {
+                    Button("Retry") { c.translate(quality: c.lastWasQuality) }.buttonStyle(Pill(height: 26, raised: true))
+                }
+            } else if c.cutOff && done {
+                warning("Cut off at the model's output limit.") {
                     if !c.lastWasQuality {
                         Button("Retry with Quality") { c.translate(quality: true) }.buttonStyle(Pill(height: 26, raised: true))
                     }
                 }
-                .foregroundStyle(Palette.amber)
             }
             HStack(spacing: 6) {
                 VStack(alignment: .leading, spacing: 2) {
@@ -638,6 +648,16 @@ struct TranslatorView: View {
                 if !c.output.isEmpty && c.phase != .streaming { tools }
             }
         }
+    }
+
+    private func warning(_ text: String, @ViewBuilder action: () -> some View) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 11))
+            Text(text).font(.system(size: 12.5)).lineLimit(2)
+            Spacer(minLength: 4)
+            action()
+        }
+        .foregroundStyle(Palette.amber)
     }
 
     /// Copy leads once the text is translated; Copy Markdown and Replace stay icons.
@@ -676,13 +696,14 @@ struct KeyEntry: View {
     var useApple: (() -> Void)?
     var onSaved: () -> Void
     @State private var key = ""
+    @State private var saveFailed = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("\(slot) · \(provider.name)").font(.system(size: 12, weight: .semibold)).foregroundStyle(Palette.sub)
             Text("Add your \(provider.name) key").font(.system(size: 17, weight: .bold))
-            Text("It stays in Keychain. Your text goes only to the model you pick.")
-                .font(.system(size: 13)).foregroundStyle(Palette.sub)
+            Text(saveFailed ? "Keychain didn't save the key. Try again." : "It stays in Keychain. Your text goes only to the model you pick.")
+                .font(.system(size: 13)).foregroundStyle(saveFailed ? Palette.amber : Palette.sub)
                 .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 8) {
                 SecureField("API key", text: $key)
@@ -726,7 +747,8 @@ struct KeyEntry: View {
     private func save() {
         let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        Keychain.save(trimmed, for: provider)
+        saveFailed = !Keychain.save(trimmed, for: provider)
+        guard !saveFailed else { return }
         key = ""
         onSaved()
     }

@@ -254,3 +254,50 @@ func liveProviders() async {
         #expect(Provider.allCases.contains { $0.suggestedModels.contains(new) }, "\(new) isn't suggested anywhere")
     }
 }
+
+
+/// Both change the saved routes, so they run one at a time.
+@Suite(.serialized) struct SavedRoutes {
+    @Test func onDeviceFailureNeverFallsBackToTheCloud() async {
+        let defaults = UserDefaults.standard
+        let keys = [Pref.provider(.fast), Pref.provider(.quality), Pref.fallback]
+        let saved = keys.map { defaults.object(forKey: $0) }
+        defer { for (key, value) in zip(keys, saved) { defaults.set(value, forKey: key) } }
+        defaults.set(Provider.appleOnDevice.rawValue, forKey: Pref.provider(.fast))
+        defaults.set(Provider.openRouter.rawValue, forKey: Pref.provider(.quality))
+        defaults.set(true, forKey: Pref.fallback)
+
+        let c = TranslationController()
+        c.input = "Bonjour tout le monde"
+        c.record = { _ in }
+        var asked: [Provider] = []
+        c.stream = { route, _, _, _ in
+            asked.append(route.provider)
+            return AsyncThrowingStream { $0.finish(throwing: EngineError.unavailable("Too long")) }
+        }
+        c.translate()
+        for _ in 0..<1000 where c.phase == .streaming { await Task.yield() }
+        #expect(asked == [.appleOnDevice])
+        #expect(c.phase == .failed("Too long"))
+
+        // Cloud to cloud still falls back.
+        defaults.set(Provider.anthropic.rawValue, forKey: Pref.provider(.fast))
+        asked = []
+        c.translate()
+        for _ in 0..<1000 where c.phase == .streaming { await Task.yield() }
+        #expect(asked == [.anthropic, .openRouter])
+    }
+
+    @Test func fastProviderIsSavedNotRecomputed() {
+        let defaults = UserDefaults.standard
+        let key = Pref.provider(.fast)
+        let saved = defaults.object(forKey: key)
+        defer { defaults.set(saved, forKey: key) }
+        defaults.removeObject(forKey: key)
+        Pref.register()
+        #expect(defaults.string(forKey: key) != nil) // Fast has no registered default, so this was saved
+        defaults.set(Provider.openRouter.rawValue, forKey: key)
+        Pref.register()
+        #expect(defaults.string(forKey: key) == Provider.openRouter.rawValue)
+    }
+}

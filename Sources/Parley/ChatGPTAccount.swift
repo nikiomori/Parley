@@ -109,6 +109,7 @@ enum ChatGPTAccount {
                           idToken: tokens.id_token ?? "", expiresAt: .now.addingTimeInterval(tokens.expires_in ?? 3600),
                           scopes: tokens.scope.split(separator: " ").map(String.init), email: claims["email"] as? String)
         session = new
+        guard session != nil else { throw EngineError.plan("Signed in, but Keychain didn't save the session. Try again.") }
         return new
     }
 

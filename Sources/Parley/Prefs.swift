@@ -18,16 +18,21 @@ nonisolated enum Pref {
     static let prices = "prices"
 
     @MainActor static func register() {
+        let defaults = UserDefaults.standard
         // Translates with no setup at all when Apple's model is ready. Someone who already saved an
-        // OpenRouter key keeps OpenRouter, the earlier default.
-        let apple = AppleModel.isReady && Keychain.read(.openRouter) == nil
-        UserDefaults.standard.register(defaults: [
+        // OpenRouter key keeps OpenRouter, the earlier default. Decided once and saved: a registered
+        // default is worked out again at each launch, so a key added later for Quality, or Apple
+        // Intelligence not yet ready at login, would quietly move Fast from on-device to the cloud.
+        if defaults.object(forKey: provider(.fast)) == nil {
+            let apple = AppleModel.isReady && Keychain.read(.openRouter) == nil
+            defaults.set((apple ? Provider.appleOnDevice : .openRouter).rawValue, forKey: provider(.fast))
+            if defaults.object(forKey: fastModel) == nil { defaults.set(apple ? "" : "openai/gpt-6.1-terra", forKey: fastModel) }
+        }
+        defaults.register(defaults: [
             pasteToTranslate: false,
             notchHover: true,
             lockCodes: defaultLock,
-            provider(.fast): (apple ? Provider.appleOnDevice : .openRouter).rawValue,
             provider(.quality): Provider.openRouter.rawValue,
-            fastModel: apple ? "" : "openai/gpt-6.1-terra",
             qualityModel: "openai/gpt-6.2-sol",
             fallback: true,
             docked: false,
@@ -36,7 +41,7 @@ nonisolated enum Pref {
         for slot in [Route.Slot.fast, .quality] {
             let route = Route.load(slot)
             if route.provider.group != .local, let new = Provider.retiredModels[route.model] {
-                UserDefaults.standard.set(new, forKey: model(slot))
+                defaults.set(new, forKey: model(slot))
             }
         }
     }

@@ -73,7 +73,9 @@ final class TranslationController {
         let useQuality = quality ?? self.useQuality
         let primary = Route.load(useQuality ? .quality : .fast)
         let backup = Route.load(useQuality ? .fast : .quality)
-        let routes = UserDefaults.standard.bool(forKey: Pref.fallback) && backup != primary ? [primary, backup] : [primary]
+        // Text meant for this Mac never goes to the cloud on its own: the failure card offers Quality instead.
+        let leavesMac = primary.provider.group == .local && backup.provider.group != .local
+        let routes = UserDefaults.standard.bool(forKey: Pref.fallback) && backup != primary && !leavesMac ? [primary, backup] : [primary]
 
         let resolved = resolution
         let text = input

@@ -112,7 +112,7 @@ private struct ModelSettings: View {
             Section {
                 Toggle("If one fails, try the other", isOn: $fallback)
             } footer: {
-                Note("API keys stay in Keychain. Your ChatGPT plan connects through OpenAI's Sign in with ChatGPT. Claude and Google plans can't be used from other apps under their terms, so use their API keys instead.")
+                Note("A model on this Mac never hands your text to a cloud one by itself: the shelf offers Quality instead. API keys stay in Keychain. Your ChatGPT plan connects through OpenAI's Sign in with ChatGPT. Claude and Google plans can't be used from other apps under their terms, so use their API keys instead.")
             }
         }
         .formStyle(.grouped)
@@ -179,8 +179,8 @@ private struct RouteEditor: View {
                 HStack {
                     SecureField(provider.needsKey ? "API key" : "API key (optional)", text: $key, prompt: Text("Paste your key"))
                     Button("Save") {
-                        Keychain.save(key.trimmingCharacters(in: .whitespacesAndNewlines), for: provider)
-                        note = "Saved in Keychain."
+                        note = Keychain.save(key.trimmingCharacters(in: .whitespacesAndNewlines), for: provider)
+                            ? "Saved in Keychain." : "Keychain didn't save the key. Try again."
                     }
                     if let url = provider.keyURL { Link("Get a key", destination: url) }
                 }

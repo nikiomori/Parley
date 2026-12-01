@@ -35,7 +35,8 @@
 - **You trigger it.** Translation runs on the button (⌘↩). Turn on *paste to translate* to start it when
   you paste into an empty field.
 - **Any model.** Pick a provider and model for the Fast and Quality buttons. If one fails, the other
-  takes over. No key yet? The shelf offers Apple's on-device model instead.
+  takes over, except that text meant for your Mac never goes to the cloud unasked: the shelf offers
+  Quality instead. No key yet? The shelf offers Apple's on-device model instead.
 - **Know what it costs.** Each translation shows its cost, or *free* when it ran on your Mac.
   Settings › Usage totals translations, tokens and estimated cost over the last 30 days. OpenRouter
   reports each request's cost; for other APIs, enter the model's price.
