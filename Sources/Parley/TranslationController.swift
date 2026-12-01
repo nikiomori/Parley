@@ -17,6 +17,9 @@ final class TranslationController {
     var useQuality = false
     /// Set when the fix is entering this provider's key.
     var keyProvider: Provider?
+    /// ChatGPT plan states the result card shows in place of a translation.
+    enum PlanNotice: Equatable { case signIn, welcome, limit }
+    var planNotice: PlanNotice?
     var isDocked = UserDefaults.standard.bool(forKey: Pref.docked)
     /// Drives the panel's entrance and exit animation.
     var revealed = false
@@ -40,6 +43,7 @@ final class TranslationController {
         guard canTranslate else { return }
         task?.cancel()
         keyProvider = nil
+        planNotice = nil
 
         let useQuality = quality ?? self.useQuality
         let primary = Route.load(useQuality ? .quality : .fast)
@@ -72,8 +76,33 @@ final class TranslationController {
                     if !output.isEmpty { break } // never splice two models' answers together
                 }
             }
-            keyProvider = (firstError as? EngineError)?.keyProvider
+            let engineError = firstError as? EngineError
+            keyProvider = engineError?.keyProvider
+            switch engineError {
+            case .signInNeeded?, .planScopeMissing?: planNotice = .signIn
+            case .planLimit?: planNotice = .limit
+            default: break
+            }
             phase = .failed(firstError?.localizedDescription ?? "Translation failed.")
+        }
+    }
+
+    /// Sign in with ChatGPT from the shelf, then translate what's waiting.
+    func signInWithChatGPT() {
+        planNotice = .signIn
+        Task {
+            do {
+                _ = try await ChatGPTAccount.signIn()
+                if PlanWelcome.needed {
+                    PlanWelcome.markShown()
+                    planNotice = .welcome
+                } else {
+                    planNotice = nil
+                    if canTranslate { translate() }
+                }
+            } catch {
+                phase = .failed(error.localizedDescription)
+            }
         }
     }
 

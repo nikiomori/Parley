@@ -1,22 +1,22 @@
 import Foundation
 
-/// Every way Parley can reach a model. API providers use your key; the ChatGPT plan runs OpenAI's
-/// Codex CLI; local ones never leave your Mac (or your network). Claude and Google plans are not
-/// offered on purpose: only OpenAI permits using a subscription from another app.
+/// Every way Parley can reach a model. API providers use your key; the ChatGPT plan uses OpenAI's
+/// Sign in with ChatGPT; local ones never leave your Mac (or your network). Claude and Google plans
+/// are not offered on purpose: only OpenAI permits using a subscription from another app.
 nonisolated enum Provider: String, CaseIterable, Identifiable, Sendable {
     // APIs with your own key. Raw values are Keychain accounts: "openrouter" predates this list.
     case openRouter = "openrouter", openAI = "openai", anthropic, gemini, mistral, groq, deepSeek = "deepseek", xAI = "xai"
-    // A ChatGPT plan, through OpenAI's Codex CLI (OpenAI supports signing in with ChatGPT there).
-    case chatGPT = "codex"
+    // A ChatGPT Plus or Pro plan, through Sign in with ChatGPT.
+    case chatGPT = "chatgpt"
     // On this Mac, or a server you run.
     case appleOnDevice = "apple", ollama, lmStudio = "lmstudio", custom
 
-    enum Group: String, CaseIterable { case api = "API key", subscription = "ChatGPT plan", local = "On this Mac" }
+    enum Group: String, CaseIterable { case api = "API key", subscription = "Sign in", local = "On this Mac" }
 
     enum Wire {
         case openAI(URL)       // Chat Completions; also Gemini, Mistral, Groq, DeepSeek, xAI, Ollama, LM Studio
         case anthropic
-        case cli(String)       // the executable's name
+        case chatGPTPlan       // Responses API with the signed-in user's token
         case apple            // Foundation Models, on device
     }
 
@@ -40,7 +40,7 @@ nonisolated enum Provider: String, CaseIterable, Identifiable, Sendable {
         case .groq: "Groq"
         case .deepSeek: "DeepSeek"
         case .xAI: "xAI"
-        case .chatGPT: "ChatGPT plan (Codex CLI)"
+        case .chatGPT: "ChatGPT plan"
         case .appleOnDevice: "Apple Intelligence, on device"
         case .ollama: "Ollama"
         case .lmStudio: "LM Studio"
@@ -58,7 +58,7 @@ nonisolated enum Provider: String, CaseIterable, Identifiable, Sendable {
         case .groq: .openAI(URL(string: "https://api.groq.com/openai/v1")!)
         case .deepSeek: .openAI(URL(string: "https://api.deepseek.com/v1")!)
         case .xAI: .openAI(URL(string: "https://api.x.ai/v1")!)
-        case .chatGPT: .cli("codex")
+        case .chatGPT: .chatGPTPlan
         case .appleOnDevice: .apple
         case .ollama: .openAI(URL(string: "http://localhost:11434/v1")!)
         case .lmStudio: .openAI(URL(string: "http://localhost:1234/v1")!)
@@ -102,7 +102,7 @@ nonisolated enum Provider: String, CaseIterable, Identifiable, Sendable {
     /// What to tell someone whose CLI is missing or signed out.
     var setup: String? {
         switch self {
-        case .chatGPT: "Install the Codex CLI (npm install -g @openai/codex) and run codex login to sign in with ChatGPT. Slower than an API: Codex runs as an agent."
+        case .chatGPT: "Uses your ChatGPT Plus or Pro plan. Usage counts toward your plan's limits, which you can manage in ChatGPT."
         case .appleOnDevice: "Needs macOS 26 or later with Apple Intelligence turned on. Free, private, works offline; best with shorter text."
         case .ollama: "Run ollama serve, then ollama pull a model."
         case .lmStudio: "Start the local server in LM Studio's Developer tab."

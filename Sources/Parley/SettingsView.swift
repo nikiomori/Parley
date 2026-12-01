@@ -111,7 +111,7 @@ private struct ModelSettings: View {
             Section {
                 Toggle("If one fails, try the other", isOn: $fallback)
             } footer: {
-                Note("API keys stay in Keychain. A ChatGPT plan runs through OpenAI's Codex CLI. Claude and Google plans can't be used from other apps under their terms, so use their API keys instead.")
+                Note("API keys stay in Keychain. Your ChatGPT plan connects through OpenAI's Sign in with ChatGPT. Claude and Google plans can't be used from other apps under their terms, so use their API keys instead.")
             }
         }
         .formStyle(.grouped)
@@ -128,6 +128,9 @@ private struct RouteEditor: View {
     @State private var key = ""
     @State private var loaded: [String] = []
     @State private var note: String?
+    @State private var account = ChatGPTAccount.session?.email
+    @State private var signedIn = ChatGPTAccount.session != nil
+    @State private var signingIn = false
 
     init(slot: Route.Slot, title: String) {
         self.slot = slot
@@ -170,21 +173,46 @@ private struct RouteEditor: View {
                     if let url = provider.keyURL { Link("Get a key", destination: url) }
                 }
             }
+            if provider == .chatGPT {
+                LabeledContent("ChatGPT") {
+                    if signedIn {
+                        HStack {
+                            Text(account ?? "Signed in").foregroundStyle(.secondary)
+                            Button("Sign out") {
+                                Task {
+                                    await ChatGPTAccount.signOut()
+                                    ChatGPTPlan.forgetModel()
+                                    signedIn = false
+                                    account = nil
+                                    loaded = []
+                                }
+                            }
+                        }
+                    } else {
+                        Button(signingIn ? "Waiting for the browser…" : "Continue with ChatGPT", action: signIn)
+                            .disabled(signingIn)
+                    }
+                }
+                if signedIn {
+                    LabeledContent("Usage") {
+                        HStack {
+                            Text("Using ChatGPT plan").foregroundStyle(.secondary)
+                            Link("Manage usage", destination: ChatGPTAccount.usageURL)
+                        }
+                    }
+                }
+            }
             if choosesModel {
                 HStack {
-                    TextField("Model", text: $model, prompt: Text(provider.group == .subscription ? "The CLI's default" : "Model id"))
-                    if !(provider.group == .subscription && provider.suggestedModels.isEmpty) {
+                    TextField("Model", text: $model, prompt: Text(provider == .chatGPT ? "First model on your plan" : "Model id"))
                     Menu("Models") {
                         ForEach(loaded.isEmpty ? provider.suggestedModels : loaded, id: \.self) { id in
                             Button(id) { model = id }
                         }
-                        if provider.group != .subscription {
-                            Divider()
-                            Button("Load from \(provider.name)") { load() }
-                        }
+                        Divider()
+                        Button("Load from \(provider.name)") { load() }
                     }
                     .fixedSize()
-                    }
                 }
             }
             if let text = note ?? provider.setup {
@@ -197,12 +225,24 @@ private struct RouteEditor: View {
     private func refresh() {
         key = Keychain.read(provider) ?? ""
         note = nil
-        guard case .cli(let tool) = provider.wire else { return }
-        let current = provider
+        signedIn = ChatGPTAccount.session != nil
+        account = ChatGPTAccount.session?.email
+    }
+
+    private func signIn() {
+        signingIn = true
+        note = "Finish signing in in your browser."
         Task {
-            let path = await CLI.locate(tool)
-            guard current == provider else { return }
-            note = path.map { "Found \($0). If translations fail, run \(tool) once in Terminal to sign in." } ?? current.setup
+            defer { signingIn = false }
+            do {
+                let session = try await ChatGPTAccount.signIn()
+                signedIn = true
+                account = session.email
+                note = session.canUsePlan ? nil : EngineError.planScopeMissing.localizedDescription
+                PlanWelcome.showOnce(in: NSApp.keyWindow)
+            } catch {
+                note = error.localizedDescription
+            }
         }
     }
 
@@ -252,5 +292,25 @@ private struct Note: View {
             .multilineTextAlignment(.leading)
             .frame(maxWidth: .infinity, alignment: .leading)
             .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+/// OpenAI's one-time notice after the first sign-in with plan usage.
+enum PlanWelcome {
+    static let title = "You're using your ChatGPT plan"
+    static let body = "Eligible translations in Parley now use your ChatGPT plan. You can manage usage in your ChatGPT settings."
+    private static let key = "chatgptWelcomed"
+
+    static var needed: Bool { !UserDefaults.standard.bool(forKey: key) }
+    static func markShown() { UserDefaults.standard.set(true, forKey: key) }
+
+    static func showOnce(in window: NSWindow?) {
+        guard needed, let window else { return }
+        markShown()
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = body
+        alert.addButton(withTitle: "Got it")
+        alert.beginSheetModal(for: window)
     }
 }

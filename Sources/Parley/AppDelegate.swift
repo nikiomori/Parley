@@ -96,6 +96,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         // First run: ask for the key up front instead of after the first Translate.
         let provider = Route.load(.fast).provider
         if provider.needsKey, Keychain.read(provider) == nil { controller.keyProvider = provider }
+        if provider == .chatGPT, ChatGPTAccount.session == nil, controller.planNotice == nil { controller.planNotice = .signIn }
         layout()
         hideToken += 1 // a show cancels a pending hide
         let entering = !panel.isVisible || !controller.revealed

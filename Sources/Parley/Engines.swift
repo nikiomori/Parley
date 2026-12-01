@@ -9,9 +9,10 @@ enum EngineError: LocalizedError, Equatable {
     case api(String)
     case refused
     case noModel(Provider)
-    case notInstalled(Provider)
-    case cli(String)
     case unavailable(String)
+    // ChatGPT plan (Sign in with ChatGPT)
+    case signInNeeded, planScopeMissing, planLimit, planBusy
+    case plan(String)
 
     var errorDescription: String? {
         switch self {
@@ -22,9 +23,12 @@ enum EngineError: LocalizedError, Equatable {
         case .api(let message): message
         case .refused: "The model declined to translate this text."
         case .noModel(let p): "Choose a \(p.name) model in Settings."
-        case .notInstalled(let p): p.setup ?? "\(p.name) isn't installed."
-        case .cli(let message): message
         case .unavailable(let message): message
+        case .signInNeeded: "Sign in with ChatGPT to use your plan."
+        case .planScopeMissing: "Parley wasn't allowed to use your ChatGPT plan. Sign in again and allow plan usage."
+        case .planLimit: "You've reached the usage limit for Parley on your ChatGPT plan."
+        case .planBusy: "ChatGPT plan usage is unavailable right now. Try again in a moment."
+        case .plan(let message): message
         }
     }
 
@@ -72,8 +76,8 @@ enum Engine {
         case .anthropic:
             return events(Anthropic.request(key: key ?? "", model: model, system: system, text: text), provider: provider, parse: SSE.anthropic)
 
-        case .cli(let tool):
-            return CLI.stream(provider, tool: tool, model: route.model, system: system, text: text)
+        case .chatGPTPlan:
+            return ChatGPTPlan.stream(model: route.model, system: system, text: text)
 
         case .apple:
             return AppleModel.stream(system: system, text: text)
@@ -133,6 +137,8 @@ enum Engine {
         case .anthropic:
             request = URLRequest(url: URL(string: "https://api.anthropic.com/v1/models?limit=100")!)
             Anthropic.headers(&request, key: key ?? "")
+        case .chatGPTPlan:
+            return try await ChatGPTAccount.models()
         default:
             return provider.suggestedModels
         }
@@ -226,78 +232,6 @@ enum SSE {
     /// `{"error":{"message":…}}`, the shape both APIs use for failed requests.
     static func errorMessage(_ body: String) -> String {
         (try? JSONDecoder().decode(Chunk.self, from: Data(body.utf8)))?.error?.message ?? ""
-    }
-}
-
-/// A ChatGPT plan through OpenAI's Codex CLI, run from the user's login shell so PATH matches Terminal.
-/// The text goes in on stdin and never touches a command line.
-enum CLI {
-    static func arguments(model: String) -> [String] {
-        ["exec", "--skip-git-repo-check", "--ephemeral", "-s", "read-only", "--color", "never",
-         "-c", "model_reasoning_effort=\"low\""] + (model.isEmpty ? [] : ["--model", model]) + ["-"]
-    }
-
-    /// Codex has no system prompt flag, so the instructions travel with the text.
-    static func input(system: String, text: String) -> String {
-        "\(system)\n\nText to translate, between the markers:\n<<<\n\(text)\n>>>\n"
-    }
-
-    static func stream(_ provider: Provider, tool: String, model: String, system: String, text: String) -> AsyncThrowingStream<String, Error> {
-        AsyncThrowingStream { continuation in
-            let process = Process()
-            process.executableURL = URL(fileURLWithPath: "/bin/zsh")
-            process.arguments = ["-lc", #"exec "$0" "$@""#, tool] + arguments(model: model)
-            process.currentDirectoryURL = FileManager.default.temporaryDirectory // nothing for an agent to read
-            let stdin = Pipe(), stdout = Pipe(), stderr = Pipe()
-            process.standardInput = stdin
-            process.standardOutput = stdout
-            process.standardError = stderr
-
-            let task = Task {
-                do {
-                    try process.run()
-                    // Drain stderr alongside stdout: a full pipe would stall the CLI.
-                    let errors = Task.detached { stderr.fileHandleForReading.readDataToEndOfFile() }
-                    stdin.fileHandleForWriting.write(Data(input(system: system, text: text).utf8))
-                    try? stdin.fileHandleForWriting.close()
-                    var first = true
-                    // Codex prints only its final answer on stdout; progress goes to stderr.
-                    for try await line in stdout.fileHandleForReading.bytes.lines {
-                        continuation.yield((first ? "" : "\n") + line)
-                        first = false
-                    }
-                    process.waitUntilExit()
-                    let status = process.terminationStatus
-                    if status == 127 { throw EngineError.notInstalled(provider) }
-                    if status != 0 {
-                        let message = String(decoding: await errors.value, as: UTF8.self)
-                            .split(separator: "\n").suffix(3).joined(separator: "\n")
-                        throw EngineError.cli(message.isEmpty ? "\(provider.name) exited with status \(status). \(provider.setup ?? "")" : message)
-                    }
-                    continuation.finish()
-                } catch {
-                    continuation.finish(throwing: error)
-                }
-            }
-            continuation.onTermination = { _ in
-                task.cancel()
-                if process.isRunning { process.terminate() }
-            }
-        }
-    }
-
-    /// Where the CLI is, as the login shell sees it; nil if it isn't installed.
-    static func locate(_ tool: String) async -> String? {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/bin/zsh")
-        process.arguments = ["-lc", #"command -v "$0""#, tool]
-        let out = Pipe()
-        process.standardOutput = out
-        process.standardError = FileHandle.nullDevice
-        guard (try? process.run()) != nil else { return nil }
-        let data = await Task.detached { out.fileHandleForReading.readDataToEndOfFile() }.value
-        let path = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-        return path.isEmpty ? nil : path
     }
 }
 

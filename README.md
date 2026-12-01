@@ -27,22 +27,24 @@ on-device model, or a local one.
 
 | The label says English, the text is French | Docked to the side | Models |
 | --- | --- | --- |
-| <img src="docs/media/shelf-mismatch.png" alt="The source pill reads French, not English, with a note offering Keep English" width="520"> | <img src="docs/media/dock.png" alt="Parley docked as a tall black column" width="200"> | <img src="docs/media/settings-model.png" alt="Model settings: Apple Intelligence on device for Fast, ChatGPT plan through the Codex CLI for Quality" width="320"> |
+| <img src="docs/media/shelf-mismatch.png" alt="The source pill reads French, not English, with a note offering Keep English" width="520"> | <img src="docs/media/dock.png" alt="Parley docked as a tall black column" width="200"> | <img src="docs/media/settings-model.png" alt="Model settings: Apple Intelligence on device for Fast, ChatGPT plan for Quality, with Continue with ChatGPT" width="320"> |
 
 ## Models
 
 | | Provider | What you need |
 | --- | --- | --- |
 | API key | OpenAI, Anthropic, Google Gemini, OpenRouter, Mistral, Groq, DeepSeek, xAI | A key from the provider. Settings › Model › Load models lists what your key can use. |
-| ChatGPT plan | OpenAI | OpenAI's [Codex CLI](https://github.com/openai/codex), signed in with ChatGPT. Parley runs it with your text on standard input. |
+| ChatGPT plan | OpenAI | **Continue with ChatGPT** in Settings or the shelf. Uses your Plus or Pro plan through OpenAI's [Sign in with ChatGPT](https://developers.openai.com/siwc/quickstart). |
 | On this Mac | Apple Intelligence | macOS 26 or later with Apple Intelligence on. Free, private, offline. |
 | Local server | Ollama, LM Studio, any OpenAI-compatible URL | The server running, with a model pulled. |
 
-Only OpenAI lets a subscription be used from another app, so the ChatGPT plan is the only plan
-Parley offers. Claude and Google plans are left out on purpose: their terms don't allow it, and
-accounts that try risk a ban. Use their API keys instead. Codex runs as an agent, so it is the
-slowest route. Google Gemini's free API tier (key from [AI Studio](https://aistudio.google.com/apikey))
-is the cheapest way to start with a cloud model.
+Only OpenAI lets a subscription be used from another app, through its official Sign in with
+ChatGPT, so the ChatGPT plan is the only plan Parley offers. Claude and Google plans are left out on
+purpose: their terms don't allow it. Use their API keys instead. On the ChatGPT plan, Parley shows
+"Using ChatGPT plan" with a **Manage usage** link, and when the plan's limit is reached it says so and
+points to [your usage settings](https://chatgpt.com/settings/usage) instead of retrying. Google
+Gemini's free API tier (key from [AI Studio](https://aistudio.google.com/apikey)) is the cheapest way
+to start with a cloud model.
 
 ## Requirements
 
@@ -55,7 +57,7 @@ is the cheapest way to start with a cloud model.
 ```sh
 swift run                 # run from the terminal while developing
 swift test                # language lock, stream parsers, CLI safety, Markdown renderer
-PARLEY_LIVE=codex,apple,ollama=qwen3:4b swift test --filter liveProviders  # real translations
+PARLEY_LIVE=apple,ollama=qwen3:4b swift test --filter liveProviders  # real translations
 scripts/build-app.sh      # build/Parley.app, ad-hoc signed
 ```
 
@@ -107,7 +109,8 @@ Swift Package Manager, AppKit windows around one SwiftUI view, no third-party de
 | `Markdown.swift` | Live input styling, Foundation-based rendering, clipboard |
 | `TranslationController.swift` | State, Fast/Quality routes, fallback, streaming, cancel |
 | `Providers.swift` | Every provider: endpoint, key link, suggested models, setup notes |
-| `Engines.swift` | Chat Completions, Anthropic Messages, Codex CLI, Apple Foundation Models |
+| `Engines.swift` | Chat Completions, Anthropic Messages, Apple Foundation Models |
+| `ChatGPTAccount.swift` | Sign in with ChatGPT (PKCE, loopback redirect, refresh, sign-out) and plan-usage streaming with OpenAI's limit errors |
 | `Language.swift` | Detection and the language lock rule |
 | `SettingsView.swift`, `Prefs.swift`, `Keychain.swift` | Settings and storage |
 

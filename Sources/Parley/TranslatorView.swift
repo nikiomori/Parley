@@ -290,7 +290,9 @@ struct TranslatorView: View {
 
     @ViewBuilder
     private var resultContent: some View {
-        if let provider = c.keyProvider {
+        if let notice = c.planNotice {
+            PlanCard(notice: notice, c: c, otherProvider: actions.openSettings)
+        } else if let provider = c.keyProvider {
             KeyEntry(provider: provider, otherProvider: actions.openSettings) {
                 c.keyProvider = nil
                 if c.canTranslate { c.translate() }
@@ -372,7 +374,17 @@ struct TranslatorView: View {
         }
         .disabled(c.output.isEmpty || streaming)
 
-        let statusText = Text(status).font(.system(size: 12, design: .monospaced)).foregroundStyle(Palette.sub).lineLimit(1)
+        let onPlan = Route.load(c.useQuality ? .quality : .fast).provider == .chatGPT && ChatGPTAccount.session != nil
+        let statusText = HStack(spacing: 10) {
+            // OpenAI asks apps to show this whenever requests use the plan.
+            if onPlan {
+                HStack(spacing: 6) {
+                    Text("Using ChatGPT plan").font(.system(size: 12, weight: .semibold))
+                    Link("Manage usage", destination: ChatGPTAccount.usageURL).font(.system(size: 12))
+                }
+            }
+            Text(status).font(.system(size: 12, design: .monospaced)).foregroundStyle(Palette.sub).lineLimit(1)
+        }
 
         return Group {
             if c.isDocked {
@@ -433,5 +445,46 @@ struct KeyEntry: View {
         Keychain.save(trimmed, for: provider)
         key = ""
         onSaved()
+    }
+}
+
+/// ChatGPT plan states, laid out as OpenAI's guidelines ask: "Continue with ChatGPT" to sign in,
+/// a one-time "You're using your ChatGPT plan", and "Usage limit reached" with Manage usage first.
+struct PlanCard: View {
+    let notice: TranslationController.PlanNotice
+    @Bindable var c: TranslationController
+    var otherProvider: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("ChatGPT plan").font(.system(size: 12, weight: .semibold)).foregroundStyle(Palette.sub)
+            switch notice {
+            case .signIn:
+                Text("Sign in to translate with your plan").font(.system(size: 17, weight: .bold))
+                Text("Uses your ChatGPT Plus or Pro plan. Parley never sees your password.")
+                    .font(.system(size: 13)).foregroundStyle(Palette.sub)
+                HStack(spacing: 8) {
+                    Button("Continue with ChatGPT", action: c.signInWithChatGPT).buttonStyle(Pill(on: true, height: 38))
+                    Button("Use another model", action: otherProvider).buttonStyle(Pill(height: 38))
+                }
+            case .welcome:
+                Text(PlanWelcome.title).font(.system(size: 17, weight: .bold))
+                Text(PlanWelcome.body).font(.system(size: 13)).foregroundStyle(Palette.sub)
+                Button("Got it") {
+                    c.planNotice = nil
+                    if c.canTranslate { c.translate() }
+                }
+                .buttonStyle(Pill(on: true, height: 38))
+            case .limit:
+                Text("Usage limit reached").font(.system(size: 17, weight: .bold))
+                Text("You've used Parley's share of your ChatGPT plan for now. You can change the limit or see when it resets in ChatGPT.")
+                    .font(.system(size: 13)).foregroundStyle(Palette.sub)
+                HStack(spacing: 8) {
+                    Link(destination: ChatGPTAccount.usageURL) { Text("Manage usage") }.buttonStyle(Pill(on: true, height: 38))
+                    Button("Use another model", action: otherProvider).buttonStyle(Pill(height: 38))
+                }
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
     }
 }
