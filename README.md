@@ -1,36 +1,50 @@
-# Parley
+<p align="center">
+  <img src="docs/media/icon.png" alt="" width="128">
+</p>
 
-A native macOS translator that grows out of the notch. Select or paste text, press ⌘↩, and get a
-Markdown-faithful translation from the model you choose: an API, your ChatGPT plan, Apple's
-on-device model, or a local one.
+<h1 align="center">Parley</h1>
+
+<p align="center">
+  <b>Translation that drops out of your Mac's notch.</b><br>
+  Press ⌥Space, paste, press ⌘↩. Your Markdown comes back intact, translated by the model you pick:<br>
+  Apple's on-device model, your ChatGPT plan, a cloud API, or a local server.
+</p>
+
+<p align="center">
+  macOS 14+ · native Swift · no dependencies · no telemetry · MIT
+</p>
+
+<p align="center">
+  <a href="#models">Models</a> · <a href="#build-and-run">Build</a> · <a href="#shortcuts">Shortcuts</a> · <a href="#privacy">Privacy</a>
+</p>
 
 ![Parley's shelf open under the notch: French Markdown detected, English chosen as the target](docs/media/demo.gif)
 
-<sub>[Watch as MP4](docs/media/demo.mp4). Recorded before any key was added, so the right side asks for one.</sub>
+<p align="center"><sub><a href="docs/media/demo.mp4">Watch as MP4</a>. Recorded before any key was added, so the right side asks for one.</sub></p>
 
 - **Lives in the notch.** Hover the notch or press ⌥Space and a black shelf opens over the menu bar.
   Macs without a notch get a menu bar icon that drops the same shelf.
 - **Or docks to the side.** One click turns the shelf into a column at the screen edge that stays
   put while you work.
-- **The text picks the direction, not the label.** Detection runs on your Mac. If the field says
-  English but you typed French, Parley translates it anyway and offers *Keep English*.
+- **The text picks the direction, not the label.** Detection runs on your Mac. If the label says
+  English but you typed French, Parley translates from French and offers *Treat as English*.
 - **Language lock.** Pick two languages. Text in the first goes to the second; everything else goes
   to the first.
-- **Markdown in and out.** Input is styled as you type; the result is rendered. Copy gives rich text,
-  Markdown gives the source.
-- **You trigger it.** Translation runs on the button (⌘↩). Optional *paste to translate* starts it when
-  you paste into the empty field.
+- **Markdown in and out.** Input is styled as you type; the result is rendered. **Copy** gives rich text,
+  **Copy Markdown** (⌘⇧C) gives the source.
+- **You trigger it.** Translation runs on the button (⌘↩). Turn on *paste to translate* to start it when
+  you paste into an empty field.
 - **Any model.** Pick a provider and model for the Fast and Quality buttons. If one fails, the other
-  takes over.
-- **Know what it costs.** Each translation shows its cost, or *free* on this Mac. Settings › Usage
-  counts translations, tokens and estimated cost for the last 30 days. OpenRouter reports each request's
-  cost; for other APIs, enter the model's price.
+  takes over. No key yet? The shelf offers Apple's on-device model instead.
+- **Know what it costs.** Each translation shows its cost, or *free* when it ran on your Mac.
+  Settings › Usage totals translations, tokens and estimated cost over the last 30 days. OpenRouter
+  reports each request's cost; for other APIs, enter the model's price.
 
 ## Screenshots
 
 | The label says English, the text is French | Docked to the side | Models |
 | --- | --- | --- |
-| <img src="docs/media/shelf-mismatch.png" alt="The source pill reads French, not English, with a note offering Keep English" width="520"> | <img src="docs/media/dock.png" alt="Parley docked as a tall black column" width="200"> | <img src="docs/media/settings-model.png" alt="Model settings: Apple Intelligence on device for Fast, ChatGPT plan for Quality, with Continue with ChatGPT" width="320"> |
+| <img src="docs/media/shelf-mismatch.png" alt="The source pill reads French, not English, with an offer to translate it as English anyway" width="520"> | <img src="docs/media/dock.png" alt="Parley docked as a tall black column" width="200"> | <img src="docs/media/settings-model.png" alt="Model settings: Apple Intelligence on device for Fast, ChatGPT plan for Quality, with Continue with ChatGPT" width="320"> |
 
 ## Models
 
@@ -41,13 +55,14 @@ on-device model, or a local one.
 | On this Mac | Apple Intelligence | macOS 26 or later with Apple Intelligence on. Free, private, offline. The default Fast model when it's available, so Parley translates with no setup. |
 | Local server | Ollama, LM Studio, any OpenAI-compatible URL | The server running, with a model pulled. |
 
-Only OpenAI lets a subscription be used from another app, through its official Sign in with
-ChatGPT, so the ChatGPT plan is the only plan Parley offers. Claude and Google plans are left out on
-purpose: their terms don't allow it. Use their API keys instead. On the ChatGPT plan, Parley shows
-"Using ChatGPT plan" with a **Manage usage** link, and when the plan's limit is reached it says so and
-points to [your usage settings](https://chatgpt.com/settings/usage) instead of retrying. Google
-Gemini's free API tier (key from [AI Studio](https://aistudio.google.com/apikey)) is the cheapest way
-to start with a cloud model.
+**Why only ChatGPT among plans?** OpenAI is the only provider whose terms let another app use a
+subscription, through its official Sign in with ChatGPT. Claude and Google plans are left out on
+purpose; use their API keys instead. On the plan, Parley shows *Using ChatGPT plan* with a
+**Manage usage** link, and when the limit is reached it says so and points to
+[your usage settings](https://chatgpt.com/settings/usage) instead of retrying.
+
+**Cheapest cloud start:** Google Gemini's free API tier, with a key from
+[AI Studio](https://aistudio.google.com/apikey).
 
 ## Requirements
 
@@ -60,12 +75,18 @@ to start with a cloud model.
 ```sh
 swift run                 # run from the terminal while developing
 swift test                # language lock, stream parsers, cancel and cut-off, Markdown renderer
-PARLEY_LIVE=apple,ollama=qwen3:4b swift test --filter liveProviders  # real translations
 scripts/build-app.sh      # build/Parley.app, ad-hoc signed
+
+# Real translations against the providers you list
+PARLEY_LIVE=apple,ollama=qwen3:4b swift test --filter liveProviders
 ```
 
 Copy `build/Parley.app` to `/Applications` for *Open at login* to work. For a build others can
-download, sign with your Developer ID (`SIGN_IDENTITY="Developer ID Application: …"`) and notarize it.
+download, sign with your Developer ID and notarize it:
+
+```sh
+SIGN_IDENTITY="Developer ID Application: …" scripts/build-app.sh
+```
 
 ## Shortcuts
 
@@ -91,7 +112,7 @@ builds may need access granted again after each rebuild. If another app already 
 | `parley://open?text=Bonjour` | Opens the panel with that text |
 | `parley://open?from=en` | Sets the source label (`auto` for detection) |
 | `parley://open?dock=1` | Docks to the side (`0` returns to the notch) |
-| `parley://settings?tab=model` | Opens Settings, optionally on a tab (`general`, `languages`, `model`, `shortcuts`) |
+| `parley://settings?tab=model` | Opens Settings, optionally on a tab (`general`, `languages`, `model`, `shortcuts`, `usage`) |
 
 Links never start a translation, so a web page can't spend your OpenRouter credits.
 
@@ -116,6 +137,7 @@ Swift Package Manager, AppKit windows around one SwiftUI view, no third-party de
 | `TranslationController.swift` | State, Fast/Quality routes, fallback, streaming, cancel |
 | `Providers.swift` | Every provider: endpoint, key link, suggested models, setup notes |
 | `Engines.swift` | Chat Completions, Anthropic Messages, Apple Foundation Models |
+| `Usage.swift` | Token usage from every stream format, pricing, the 30-day log |
 | `ChatGPTAccount.swift` | Sign in with ChatGPT (PKCE, loopback redirect, refresh, sign-out) and plan-usage streaming with OpenAI's limit errors |
 | `Language.swift` | Detection and the language lock rule |
 | `SettingsView.swift`, `Prefs.swift`, `Keychain.swift` | Settings and storage |
