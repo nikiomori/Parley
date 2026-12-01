@@ -57,11 +57,11 @@ enum Engine {
         """
     }
 
-    static func stream(_ route: Route, text: String, from: String, to: String) -> AsyncThrowingStream<String, Error> {
+    static func stream(_ route: Route, text: String, from: String, to: String) -> AsyncThrowingStream<Piece, Error> {
         let provider = route.provider
         let system = prompt(from: from, to: to)
         let key = Keychain.read(provider)
-        let model = route.model.isEmpty ? (provider.suggestedModels.first ?? "") : route.model
+        let model = route.effectiveModel
         if provider.needsKey, key == nil { return failed(.noKey(provider)) }
 
         switch provider.wire {
@@ -72,10 +72,13 @@ enum Engine {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             if let key { request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization") }
             if provider == .openRouter { request.setValue("Parley", forHTTPHeaderField: "X-Title") }
-            request.httpBody = try? JSONSerialization.data(withJSONObject: [
+            var body: [String: Any] = [
                 "model": model, "stream": true,
                 "messages": [["role": "system", "content": system], ["role": "user", "content": text]],
-            ])
+            ]
+            // A final chunk with token counts, for usage and cost. Only where the server accepts the option.
+            if provider.asksForUsage { body["stream_options"] = ["include_usage": true] }
+            request.httpBody = try? JSONSerialization.data(withJSONObject: body)
             return events(request, provider: provider, parse: SSE.openAI)
 
         case .anthropic:
@@ -89,12 +92,12 @@ enum Engine {
         }
     }
 
-    static func failed(_ error: EngineError) -> AsyncThrowingStream<String, Error> {
+    static func failed(_ error: EngineError) -> AsyncThrowingStream<Piece, Error> {
         AsyncThrowingStream { $0.finish(throwing: error) }
     }
 
     /// Server-sent events over HTTP, decoded line by line.
-    static func events(_ request: URLRequest, provider: Provider, parse: @escaping (String) throws -> SSE.Event) -> AsyncThrowingStream<String, Error> {
+    static func events(_ request: URLRequest, provider: Provider, parse: @escaping (String) throws -> SSE.Event) -> AsyncThrowingStream<Piece, Error> {
         AsyncThrowingStream { continuation in
             let task = Task {
                 do {
@@ -105,16 +108,20 @@ enum Engine {
                         for try await line in bytes.lines { body += line }
                         throw error(status: status, body: body, provider: provider)
                     }
-                    for try await line in bytes.lines {
+                    // A length stop doesn't end the read: the chunk with token counts can still follow it.
+                    var limited = false
+                    read: for try await line in bytes.lines {
+                        if let usage = SSE.usage(line) { continuation.yield(.usage(usage)) }
                         switch try parse(line) {
-                        case .text(let piece): continuation.yield(piece)
-                        case .done: continuation.finish(); return
+                        case .text(let piece): continuation.yield(.text(piece))
+                        case .done: break read
                         case .cutOff(let tail):
-                            if !tail.isEmpty { continuation.yield(tail) }
-                            throw EngineError.cutOff
+                            if !tail.isEmpty { continuation.yield(.text(tail)) }
+                            limited = true
                         case .none: continue
                         }
                     }
+                    if limited { throw EngineError.cutOff }
                     continuation.finish()
                 } catch let error as URLError where error.code == .cannotConnectToHost && provider.group == .local {
                     continuation.finish(throwing: EngineError.unavailable("\(provider.name) isn't running. \(provider.setup ?? "")"))
@@ -258,7 +265,7 @@ enum AppleModel {
         return false
     }
 
-    static func stream(system: String, text: String) -> AsyncThrowingStream<String, Error> {
+    static func stream(system: String, text: String) -> AsyncThrowingStream<Piece, Error> {
         AsyncThrowingStream { continuation in
             let task = Task {
                 do {
@@ -275,7 +282,7 @@ enum AppleModel {
                     var sent = ""
                     for try await snapshot in session.streamResponse(to: text) {
                         let full = snapshot.content
-                        if full.hasPrefix(sent) { continuation.yield(String(full.dropFirst(sent.count))) }
+                        if full.hasPrefix(sent) { continuation.yield(.text(String(full.dropFirst(sent.count)))) }
                         sent = full
                     }
                     continuation.finish()

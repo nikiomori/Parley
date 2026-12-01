@@ -22,6 +22,7 @@ enum SettingsWindow {
         add(LanguageSettings(), "languages", "Languages", "character.bubble", height: 196)
         add(ModelSettings(), "model", "Model", "sparkles", height: 470)
         add(ShortcutSettings(), "shortcuts", "Shortcuts", "keyboard", height: 300)
+        add(UsageSettings(), "usage", "Usage", "chart.bar", height: 470)
 
         let window = NSWindow(contentViewController: tabs)
         window.styleMask = [.titled, .closable]
@@ -267,6 +268,118 @@ private struct RouteEditor: View {
             } catch {
                 note = error.localizedDescription
             }
+        }
+    }
+}
+
+/// Translations, tokens and estimated cost over a period, and the prices that cost is worked out from.
+private struct UsageSettings: View {
+    @AppStorage(Pref.usageLog) private var log = Data()
+    @AppStorage(Pref.prices) private var prices = Data()
+    @State private var days = UsageLog.days
+    @State private var confirmReset = false
+
+    var body: some View {
+        let _ = prices // re-render when a price changes
+        let all = UsageLog.decode(log)
+        let records = all.filter { $0.date >= UsageLog.since(days: days) }
+        let byModel = Dictionary(grouping: records, by: Pricing.name).sorted { $0.value.count > $1.value.count }
+        let unpriced = records.filter { if case .tokens = Pricing.cost($0) { true } else { false } }.count
+        Form {
+            Section {
+                Picker("Period", selection: $days) {
+                    Text("Today").tag(1)
+                    Text("7 days").tag(7)
+                    Text("30 days").tag(UsageLog.days)
+                }
+                .pickerStyle(.segmented)
+                LabeledContent("Translations", value: "\(records.count)")
+                LabeledContent("Tokens in · out", value: tokens(records))
+                LabeledContent("Estimated cost", value: Pricing.format(dollars(records)))
+            } footer: {
+                Note(unpriced > 0
+                     ? "\(unpriced) translations have no price yet, so they aren't in the cost. Set their price below."
+                     : "Kept on this Mac only, for \(UsageLog.days) days.")
+            }
+            Section("By model") {
+                if byModel.isEmpty { Text("No translations in this period.").foregroundStyle(.secondary) }
+                ForEach(byModel, id: \.key) { name, group in
+                    LabeledContent(name) {
+                        Text("\(group.count) · \(tokens(group)) · \(summary(group))").monospacedDigit()
+                    }
+                }
+            }
+            let priceable = priceable(all)
+            if !priceable.isEmpty {
+                Section {
+                    ForEach(priceable, id: \.self) { key in
+                        let provider = key.provider, model = key.model
+                        LabeledContent(model.isEmpty ? provider.name : "\(provider.name) · \(model)") {
+                            HStack {
+                                TextField("Input price", value: price(provider, model, \.input), format: .number, prompt: Text("in"))
+                                    .frame(width: 64)
+                                TextField("Output price", value: price(provider, model, \.output), format: .number, prompt: Text("out"))
+                                    .frame(width: 64)
+                            }
+                            .labelsHidden()
+                        }
+                    }
+                } header: {
+                    Text("Prices in $ per 1M tokens, in and out")
+                } footer: {
+                    Note("For providers that don't state the cost in their reply. OpenRouter does, so it needs no price. These are estimates: your provider's bill is the final word.")
+                }
+            }
+            Section {
+                Button("Reset statistics…", role: .destructive) { confirmReset = true }
+            }
+        }
+        .formStyle(.grouped)
+        .confirmationDialog("Reset usage statistics?", isPresented: $confirmReset) {
+            Button("Reset", role: .destructive, action: UsageLog.reset)
+        } message: {
+            Text("This clears the counts and costs kept on this Mac. Prices stay.")
+        }
+    }
+
+    private struct Key: Hashable { var provider: Provider; var model: String }
+
+    /// Models that need a price: those used so far and those set for Fast and Quality.
+    private func priceable(_ records: [UsageRecord]) -> [Key] {
+        let used = records.compactMap { r in Provider(rawValue: r.provider).map { Key(provider: $0, model: r.model) } }
+        let chosen = [Route.load(.fast), Route.load(.quality)].map { Key(provider: $0.provider, model: $0.effectiveModel) }
+        return Set(used + chosen).filter { Pricing.needsPrice($0.provider) }
+            .sorted { ($0.provider.name, $0.model) < ($1.provider.name, $1.model) }
+    }
+
+    private func price(_ provider: Provider, _ model: String, _ side: WritableKeyPath<Pricing.Rate, Double>) -> Binding<Double?> {
+        Binding {
+            Pricing.rate(provider, model)?[keyPath: side]
+        } set: { value in
+            var rate = Pricing.rate(provider, model) ?? Pricing.Rate(input: 0, output: 0)
+            rate[keyPath: side] = value ?? 0
+            Pricing.setRate(rate == Pricing.Rate(input: 0, output: 0) ? nil : rate, provider, model)
+        }
+    }
+
+    private func tokens(_ records: [UsageRecord]) -> String {
+        let compact = IntegerFormatStyle<Int>.number.notation(.compactName)
+        return "\(records.reduce(0) { $0 + $1.input }.formatted(compact)) · \(records.reduce(0) { $0 + $1.output }.formatted(compact))"
+    }
+
+    private func dollars(_ records: [UsageRecord]) -> Double {
+        records.reduce(0) { total, record in
+            if case .dollars(let amount) = Pricing.cost(record) { total + amount } else { total }
+        }
+    }
+
+    private func summary(_ records: [UsageRecord]) -> String {
+        let costs = records.map(Pricing.cost)
+        if costs.contains(where: { if case .dollars = $0 { true } else { false } }) { return Pricing.format(dollars(records)) }
+        return switch costs.first {
+        case .free?: "free"
+        case .plan?: "plan"
+        default: "no price"
         }
     }
 }

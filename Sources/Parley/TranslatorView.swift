@@ -346,7 +346,9 @@ struct TranslatorView: View {
         case .streaming: "streaming · \(Route.load(c.useQuality ? .quality : .fast).provider.name.lowercased())"
         // The cut-off warning leads, so the one-line status never truncates it away.
         case .done: (c.cutOff ? "cut off at the model's output limit · " : "") + c.lastRoute
-            + String(format: " · %.1f s", c.lastSeconds) + (c.formattingChanged ? " · formatting may have changed" : "")
+            + String(format: " · %.1f s", c.lastSeconds)
+            + (c.lastUsage.flatMap { Pricing.cost($0).label }.map { " · \($0)" } ?? "")
+            + (c.formattingChanged ? " · formatting may have changed" : "")
         case .stopped: "stopped"
         case .failed: "not translated"
         }
@@ -391,6 +393,7 @@ struct TranslatorView: View {
             }
             Text(status).font(.system(size: 12, design: .monospaced))
                 .foregroundStyle(c.cutOff && c.phase == .done && flash == nil ? Palette.amber : Palette.sub).lineLimit(1)
+                .help(c.phase == .done ? (c.lastUsage.flatMap(Pricing.breakdown) ?? "") : "")
         }
 
         return Group {

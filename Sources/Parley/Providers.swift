@@ -86,15 +86,15 @@ nonisolated enum Provider: String, CaseIterable, Identifiable, Sendable {
     /// Starting points only; "Load models" asks the provider for its current list.
     var suggestedModels: [String] {
         switch self {
-        case .openRouter: ["google/gemini-2.5-flash", "anthropic/claude-sonnet-4.5", "openai/gpt-5-mini"]
-        case .openAI: ["gpt-5-mini", "gpt-5"]
-        case .anthropic: ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"]
-        case .gemini: ["gemini-2.5-flash", "gemini-2.5-pro"]
-        case .mistral: ["mistral-small-latest", "mistral-large-latest"]
-        case .groq: ["llama-3.3-70b-versatile"]
-        case .deepSeek: ["deepseek-chat"]
-        case .xAI: ["grok-3-mini"]
-        case .ollama: ["llama3.2", "qwen2.5"]
+        case .openRouter: ["google/gemini-3.8-flash", "anthropic/claude-sonnet-5.5", "anthropic/claude-haiku-5.5", "openai/gpt-6-luna"]
+        case .openAI: ["gpt-6-luna", "gpt-6.1-terra", "gpt-6.2-sol"]
+        case .anthropic: ["claude-sonnet-5-5", "claude-haiku-5-5", "claude-opus-5-5"]
+        case .gemini: ["gemini-3.8-flash", "gemini-3.5-flash-lite"]
+        case .mistral: ["mistral-small-latest", "mistral-large-4-0"]
+        case .groq: ["openai/gpt-oss-120b", "llama-3.3-70b-versatile"]
+        case .deepSeek: ["deepseek-flash", "deepseek-v4-pro"]
+        case .xAI: ["grok-4.7"]
+        case .ollama: ["qwen3.5:4b", "translategemma:4b"]
         default: []
         }
     }
@@ -110,6 +110,17 @@ nonisolated enum Provider: String, CaseIterable, Identifiable, Sendable {
         default: nil
         }
     }
+
+    /// Servers known to accept `stream_options.include_usage`. Others may send usage anyway; it's read if so.
+    var asksForUsage: Bool { [.openRouter, .openAI, .groq, .deepSeek, .xAI].contains(self) }
+
+    /// Models these suggestions used to offer, and what replaces each. Local models stay: they're installed.
+    static let retiredModels = [
+        "google/gemini-2.5-flash": "google/gemini-3.8-flash", "anthropic/claude-sonnet-4.5": "anthropic/claude-sonnet-5.5",
+        "openai/gpt-5-mini": "openai/gpt-6-luna", "gpt-5-mini": "gpt-6-luna", "gpt-5": "gpt-6.2-sol",
+        "gemini-2.5-flash": "gemini-3.8-flash", "gemini-2.5-pro": "gemini-3.8-flash",
+        "mistral-large-latest": "mistral-large-4-0", "deepseek-chat": "deepseek-flash", "grok-3-mini": "grok-4.7",
+    ]
 
     static func grouped(_ group: Group) -> [Provider] { allCases.filter { $0.group == group } }
 }
@@ -128,4 +139,7 @@ struct Route: Equatable {
     }
 
     var label: String { model.isEmpty ? provider.name : "\(provider.name) · \(model)" }
+
+    /// The model actually asked for: the chosen one, else the provider's first suggestion.
+    var effectiveModel: String { model.isEmpty ? (provider.suggestedModels.first ?? "") : model }
 }

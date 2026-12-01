@@ -22,6 +22,9 @@ on-device model, or a local one.
   you paste into the empty field.
 - **Any model.** Pick a provider and model for the Fast and Quality buttons. If one fails, the other
   takes over.
+- **Know what it costs.** Each translation shows its cost, or *free* on this Mac. Settings › Usage
+  counts translations, tokens and estimated cost for the last 30 days. OpenRouter reports each request's
+  cost; for other APIs, enter the model's price.
 
 ## Screenshots
 

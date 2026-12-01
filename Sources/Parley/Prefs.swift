@@ -14,6 +14,8 @@ nonisolated enum Pref {
     static func model(_ slot: Route.Slot) -> String { slot == .fast ? fastModel : qualityModel }
     static let docked = "docked"
     static let settingsTab = "settingsTab"
+    static let usageLog = "usageLog"
+    static let prices = "prices"
 
     @MainActor static func register() {
         // Translates with no setup at all when Apple's model is ready. Someone who already saved an
@@ -25,11 +27,17 @@ nonisolated enum Pref {
             lockCodes: defaultLock,
             provider(.fast): (apple ? Provider.appleOnDevice : .openRouter).rawValue,
             provider(.quality): Provider.openRouter.rawValue,
-            fastModel: apple ? "" : "google/gemini-2.5-flash",
-            qualityModel: "anthropic/claude-sonnet-4.5",
+            fastModel: apple ? "" : "google/gemini-3.8-flash",
+            qualityModel: "anthropic/claude-sonnet-5.5",
             fallback: true,
             docked: false,
         ])
+        // A model saved from an older list of suggestions moves to its successor.
+        for key in [fastModel, qualityModel] {
+            if let old = UserDefaults.standard.string(forKey: key), let new = Provider.retiredModels[old] {
+                UserDefaults.standard.set(new, forKey: key)
+            }
+        }
     }
 
     /// The user's first preferred language, locked with English (or Spanish for English speakers).

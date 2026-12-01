@@ -124,13 +124,14 @@ private let lock: [NLLanguage] = [.english, .french]
 @Test func cancelledTranslationNeverLeaksIntoTheNext() async {
     let c = TranslationController()
     c.input = "Bonjour tout le monde"
+    c.record = { _ in }
     var calls = 0
     c.stream = { _, _, _, _ in
         calls += 1
         let first = calls == 1
         return AsyncThrowingStream { continuation in
             // A cancelled stream still hands over what it had buffered.
-            if first { continuation.yield("old ") } else { continuation.yield("new"); continuation.finish() }
+            if first { continuation.yield(.text("old ")) } else { continuation.yield(.text("new")); continuation.finish() }
         }
     }
     c.translate()
@@ -143,8 +144,9 @@ private let lock: [NLLanguage] = [.english, .french]
 @Test func outputLimitKeepsTheTextAndFlagsIt() async {
     let c = TranslationController()
     c.input = "Bonjour tout le monde"
+    c.record = { _ in }
     c.stream = { _, _, _, _ in
-        AsyncThrowingStream { $0.yield("Hello every"); $0.finish(throwing: EngineError.cutOff) }
+        AsyncThrowingStream { $0.yield(.text("Hello every")); $0.finish(throwing: EngineError.cutOff) }
     }
     c.translate()
     for _ in 0..<1000 where c.phase == .streaming { await Task.yield() }
@@ -162,10 +164,14 @@ func liveProviders() async {
         guard let provider = Provider(rawValue: id) else { Issue.record("Unknown provider \(id)"); continue }
         var text = ""
         do {
+            var usage = Usage()
             for try await piece in Engine.stream(Route(provider: provider, model: model), text: "**Bonjour**, merci pour le retour rapide.", from: "French", to: "English") {
-                text += piece
+                switch piece {
+                case .text(let part): text += part
+                case .usage(let reported): usage.merge(reported)
+                }
             }
-            print("[\(id)] \(text)")
+            print("[\(id)] \(text) · \(usage.input) in, \(usage.output) out")
             #expect(text.lowercased().contains("thank"), "\(id): \(text)")
         } catch {
             print("[\(id)] failed: \(error.localizedDescription)")
@@ -184,4 +190,63 @@ func liveProviders() async {
     let received = try await callback
     #expect(received["code"] == "abc" && received["state"] == "s1" && received["client_id"] == "oaiapp_1")
     #expect(String(decoding: data, as: UTF8.self).contains("signed in"))
+}
+
+@Test func readsTokenUsageFromEveryStream() {
+    // Chat Completions: the final chunk, with OpenRouter's own cost.
+    #expect(SSE.usage(#"data: {"choices":[],"usage":{"prompt_tokens":412,"completion_tokens":398,"cost":0.0003}}"#)
+        == Usage(input: 412, output: 398, cost: 0.0003))
+    #expect(SSE.usage(#"data: {"choices":[{"delta":{"content":"usage"}}],"usage":null}"#) == nil)
+    #expect(SSE.usage(#"data: {"x_groq":{"usage":{"prompt_tokens":5,"completion_tokens":7}}}"#) == Usage(input: 5, output: 7))
+    // Anthropic: input at the start, output at the end; merged they make one request.
+    var anthropic = Usage()
+    anthropic.merge(SSE.usage(#"data: {"type":"message_start","message":{"usage":{"input_tokens":412,"output_tokens":1}}}"#)!)
+    anthropic.merge(SSE.usage(#"data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":398}}"#)!)
+    #expect(anthropic == Usage(input: 412, output: 398))
+    // Responses API (ChatGPT plan).
+    #expect(SSE.usage(#"data: {"type":"response.completed","response":{"usage":{"input_tokens":9,"output_tokens":4}}}"#)
+        == Usage(input: 9, output: 4))
+}
+
+@Test func pricesATranslation() {
+    func record(_ provider: Provider, _ model: String = "m", cost: Double? = nil) -> UsageRecord {
+        UsageRecord(date: .now, provider: provider.rawValue, model: model, input: 412, output: 398, cost: cost)
+    }
+    let model = "pricing-test-\(UUID().uuidString)"
+    defer { Pricing.setRate(nil, .mistral, model) }
+    #expect(Pricing.cost(record(.mistral, model)) == .tokens(810)) // no price: tokens, not a guess
+    Pricing.setRate(Pricing.Rate(input: 0.15, output: 0.60), .mistral, model)
+    guard case .dollars(let amount) = Pricing.cost(record(.mistral, model)) else { Issue.record("not priced"); return }
+    #expect(abs(amount - 0.0003006) < 1e-12) // 412 × 0.15/1M + 398 × 0.60/1M
+    #expect(Pricing.format(amount) == "$0.0003")
+    #expect(Pricing.format(0.0072) == "$0.007" && Pricing.format(0.41) == "$0.41" && Pricing.format(0) == "$0.00")
+    #expect(Pricing.cost(record(.openRouter, cost: 0.0021)) == .dollars(0.0021)) // the provider's figure wins
+    #expect(Pricing.cost(record(.appleOnDevice)) == .free)
+    #expect(Pricing.cost(record(.chatGPT)) == .plan)
+}
+
+@Test func finishedTranslationIsLoggedWithItsUsage() async {
+    let c = TranslationController()
+    c.input = "Bonjour tout le monde"
+    var logged: [UsageRecord] = []
+    c.record = { logged.append($0) }
+    c.stream = { _, _, _, _ in
+        AsyncThrowingStream {
+            $0.yield(.usage(Usage(input: 412)))
+            $0.yield(.text("Hello everyone"))
+            $0.yield(.usage(Usage(output: 398)))
+            $0.finish()
+        }
+    }
+    c.translate()
+    for _ in 0..<1000 where c.phase == .streaming { await Task.yield() }
+    #expect(logged.count == 1 && logged.first?.input == 412 && logged.first?.output == 398)
+    #expect(c.lastUsage == logged.first)
+}
+
+@Test func retiredModelsMoveToCurrentOnes() {
+    for (old, new) in Provider.retiredModels {
+        #expect(Provider.retiredModels[new] == nil, "\(old) → \(new) is itself retired")
+        #expect(Provider.allCases.contains { $0.suggestedModels.contains(new) }, "\(new) isn't suggested anywhere")
+    }
 }

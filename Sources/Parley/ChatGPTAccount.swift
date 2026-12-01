@@ -375,7 +375,7 @@ enum ChatGPTPlan {
         }
     }
 
-    static func stream(model: String, system: String, text: String) -> AsyncThrowingStream<String, Error> {
+    static func stream(model: String, system: String, text: String) -> AsyncThrowingStream<Piece, Error> {
         AsyncThrowingStream { continuation in
             let task = Task {
                 do {
@@ -402,11 +402,12 @@ enum ChatGPTPlan {
                         } else {
                             do {
                                 read: for try await line in bytes.lines {
+                                    if let usage = SSE.usage(line) { continuation.yield(.usage(usage)) }
                                     switch try parse(line) {
-                                    case .text(let piece): yielded = true; continuation.yield(piece)
+                                    case .text(let piece): yielded = true; continuation.yield(.text(piece))
                                     case .done: completed = true; break read
                                     case .cutOff(let tail):
-                                        if !tail.isEmpty { continuation.yield(tail) }
+                                        if !tail.isEmpty { continuation.yield(.text(tail)) }
                                         failure = .cutOff; break read
                                     case .none: continue
                                     }

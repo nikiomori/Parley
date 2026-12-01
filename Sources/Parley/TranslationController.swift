@@ -33,11 +33,15 @@ final class TranslationController {
     private(set) var formattingChanged = false
     /// The model hit its output limit, so the translation ends early.
     private(set) var cutOff = false
+    /// Tokens and cost of the last finished translation.
+    private(set) var lastUsage: UsageRecord?
     @ObservationIgnored private var task: Task<Void, Never>?
     /// The engine: route, text, from, to. Replaced in tests.
-    @ObservationIgnored var stream: (Route, String, String, String) -> AsyncThrowingStream<String, Error> = {
+    @ObservationIgnored var stream: (Route, String, String, String) -> AsyncThrowingStream<Piece, Error> = {
         Engine.stream($0, text: $1, from: $2, to: $3)
     }
+    /// Where finished translations are counted for usage statistics. Replaced in tests.
+    @ObservationIgnored var record: (UsageRecord) -> Void = UsageLog.add
     /// Detection runs once per input, not on every render (renders follow each streamed piece).
     @ObservationIgnored private var detection: (text: String, lock: [NLLanguage], language: NLLanguage?)?
 
@@ -69,17 +73,22 @@ final class TranslationController {
         output = ""
         formattingChanged = false
         cutOff = false
+        lastUsage = nil
         phase = .streaming
 
         task = Task {
             var firstError: Error?
             for route in routes {
                 var limited = false
+                var usage = Usage()
                 do {
                     for try await piece in stream(route, text, resolved.from.englishName, resolved.to.englishName) {
                         // A cancelled stream still hands over what it buffered; keep it out of the next translation.
                         guard !Task.isCancelled else { return }
-                        output += piece
+                        switch piece {
+                        case .text(let text): output += text
+                        case .usage(let reported): usage.merge(reported)
+                        }
                     }
                 } catch EngineError.cutOff {
                     limited = true
@@ -94,6 +103,10 @@ final class TranslationController {
                 lastSeconds = Date().timeIntervalSince(start)
                 formattingChanged = text.fenceCount != output.fenceCount
                 cutOff = limited
+                let entry = UsageRecord(date: .now, provider: route.provider.rawValue, model: route.effectiveModel,
+                                        input: usage.input, output: usage.output, cost: usage.cost)
+                lastUsage = entry
+                record(entry)
                 phase = .done
                 return
             }
