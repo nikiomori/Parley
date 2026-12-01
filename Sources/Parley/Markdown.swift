@@ -1,0 +1,152 @@
+import AppKit
+
+/// Markdown in both directions, with no dependencies:
+/// the input is styled in place (markers stay visible), the output is rendered.
+enum MarkdownStyle {
+    static let body = NSFont.systemFont(ofSize: 15)
+    static let mono = NSFont.monospacedSystemFont(ofSize: 13, weight: .regular)
+    static let marker = NSColor(white: 0.45, alpha: 1)
+    static let quote = NSColor(white: 0.74, alpha: 1)
+    static let codeBackground = NSColor(white: 0.17, alpha: 1)
+
+    private static func regex(_ pattern: String) -> NSRegularExpression {
+        try! NSRegularExpression(pattern: pattern, options: [.anchorsMatchLines])
+    }
+
+    private static let heading = regex(#"^(#{1,6} )(.*)$"#)
+    private static let bold = regex(#"(\*\*|__)(?=\S)(.+?)(?<=\S)\1"#)
+    private static let italic = regex(#"(?<![*_\w])([*_])(?=\S)([^*_\n]+?)(?<=\S)\1(?![*_\w])"#)
+    private static let code = regex(#"`[^`\n]+`"#)
+    private static let quoteLine = regex(#"^> .*$"#)
+    private static let listMarker = regex(#"^\s*([-*+]|\d+\.) (\[[ x]\] )?"#)
+    private static let fence = try! NSRegularExpression(pattern: #"^```.*?^```"#, options: [.anchorsMatchLines, .dotMatchesLineSeparators])
+
+    /// Restyles the whole input. ponytail: full pass per edit; fine for translator-sized text, go incremental if it ever lags.
+    static func highlight(_ storage: NSTextStorage) {
+        let full = NSRange(location: 0, length: storage.length)
+        let text = storage.string
+        storage.setAttributes([.font: body, .foregroundColor: NSColor.white], range: full)
+
+        func each(_ re: NSRegularExpression, _ apply: (NSTextCheckingResult) -> Void) {
+            re.enumerateMatches(in: text, range: full) { match, _, _ in if let match { apply(match) } }
+        }
+        func addTrait(_ trait: NSFontTraitMask, _ range: NSRange) {
+            storage.enumerateAttribute(.font, in: range) { value, sub, _ in
+                let font = (value as? NSFont) ?? body
+                storage.addAttribute(.font, value: NSFontManager.shared.convert(font, toHaveTrait: trait), range: sub)
+            }
+        }
+        func dimEnds(_ range: NSRange, _ length: Int) {
+            storage.addAttribute(.foregroundColor, value: marker, range: NSRange(location: range.location, length: length))
+            storage.addAttribute(.foregroundColor, value: marker, range: NSRange(location: NSMaxRange(range) - length, length: length))
+        }
+
+        each(heading) { m in
+            storage.addAttribute(.font, value: NSFont.systemFont(ofSize: 17, weight: .bold), range: m.range)
+            storage.addAttribute(.foregroundColor, value: marker, range: m.range(at: 1))
+        }
+        each(bold) { m in addTrait(.boldFontMask, m.range); dimEnds(m.range, 2) }
+        each(italic) { m in addTrait(.italicFontMask, m.range); dimEnds(m.range, 1) }
+        each(quoteLine) { m in
+            storage.addAttribute(.foregroundColor, value: quote, range: m.range)
+            storage.addAttribute(.foregroundColor, value: marker, range: NSRange(location: m.range.location, length: 1))
+        }
+        each(listMarker) { m in storage.addAttribute(.foregroundColor, value: marker, range: m.range) }
+        each(code) { m in
+            storage.addAttributes([.font: mono, .backgroundColor: codeBackground], range: m.range)
+            dimEnds(m.range, 1)
+        }
+        each(fence) { m in storage.addAttributes([.font: mono, .foregroundColor: quote], range: m.range) }
+    }
+}
+
+enum MarkdownRender {
+    /// Renders Markdown with Foundation's parser. `forDisplay` uses white text for the black panel;
+    /// without it, colours are left to the app the text is pasted into.
+    static func attributed(_ markdown: String, forDisplay: Bool = true) -> NSAttributedString {
+        let ink: NSColor = forDisplay ? .white : .textColor
+        let quoteInk: NSColor = forDisplay ? MarkdownStyle.quote : .secondaryLabelColor
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.paragraphSpacing = 6
+        paragraph.lineHeightMultiple = 1.1
+        let base: [NSAttributedString.Key: Any] = [.font: MarkdownStyle.body, .foregroundColor: ink, .paragraphStyle: paragraph]
+
+        let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .full, failurePolicy: .returnPartiallyParsedIfPossible)
+        guard let parsed = try? AttributedString(markdown: markdown, options: options) else {
+            return NSAttributedString(string: markdown, attributes: base)
+        }
+
+        let out = NSMutableAttributedString()
+        var lastBlock: Int?
+        for run in parsed.runs {
+            var attrs = base
+            var font = MarkdownStyle.body
+            var prefix = ""
+            let components = run.presentationIntent?.components ?? []
+            let block = components.first?.identity
+
+            for component in components {
+                switch component.kind {
+                case .header(let level):
+                    font = .systemFont(ofSize: level == 1 ? 21 : level == 2 ? 19 : 17, weight: .bold)
+                case .codeBlock:
+                    font = MarkdownStyle.mono
+                    attrs[.backgroundColor] = MarkdownStyle.codeBackground
+                case .blockQuote:
+                    attrs[.foregroundColor] = quoteInk
+                default:
+                    break
+                }
+            }
+            if block != lastBlock {
+                if lastBlock != nil { out.append(NSAttributedString(string: "\n", attributes: base)) }
+                let lists = components.filter { if case .orderedList = $0.kind { true } else if case .unorderedList = $0.kind { true } else { false } }
+                if let item = components.first(where: { if case .listItem = $0.kind { true } else { false } }),
+                   case .listItem(let ordinal) = item.kind {
+                    let indent = String(repeating: "    ", count: max(0, lists.count - 1))
+                    let ordered = lists.first.map { if case .orderedList = $0.kind { true } else { false } } ?? false
+                    prefix = indent + (ordered ? "\(ordinal). " : "•  ")
+                }
+                lastBlock = block
+            }
+
+            if let inline = run.inlinePresentationIntent {
+                if inline.contains(.code) {
+                    font = MarkdownStyle.mono
+                    attrs[.backgroundColor] = MarkdownStyle.codeBackground
+                }
+                if inline.contains(.stronglyEmphasized) { font = NSFontManager.shared.convert(font, toHaveTrait: .boldFontMask) }
+                if inline.contains(.emphasized) { font = NSFontManager.shared.convert(font, toHaveTrait: .italicFontMask) }
+                if inline.contains(.strikethrough) { attrs[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
+            }
+            if let link = run.link { attrs[.link] = link }
+            attrs[.font] = font
+
+            if !prefix.isEmpty {
+                var prefixAttrs = base
+                prefixAttrs[.foregroundColor] = forDisplay ? MarkdownStyle.marker : NSColor.secondaryLabelColor
+                out.append(NSAttributedString(string: prefix, attributes: prefixAttrs))
+            }
+            out.append(NSAttributedString(string: String(parsed[run.range].characters), attributes: attrs))
+        }
+        return out
+    }
+}
+
+enum Clipboard {
+    static func copyPlain(_ string: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(string, forType: .string)
+    }
+
+    /// Rich text for Mail, Notes and Pages, with the Markdown source as the plain-text flavour.
+    static func copyRich(_ markdown: String) {
+        let rich = MarkdownRender.attributed(markdown, forDisplay: false)
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        if let rtf = rich.rtf(from: NSRange(location: 0, length: rich.length)) {
+            pasteboard.setData(rtf, forType: .rtf)
+        }
+        pasteboard.setString(markdown, forType: .string)
+    }
+}
