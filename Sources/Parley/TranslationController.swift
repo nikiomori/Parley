@@ -15,7 +15,8 @@ final class TranslationController {
     var keepLabel = false
     var manualTarget: NLLanguage?
     var useQuality = false
-    var needsKey = false
+    /// Set when the fix is entering this provider's key.
+    var keyProvider: Provider?
     var isDocked = UserDefaults.standard.bool(forKey: Pref.docked)
     /// Bumped to move keyboard focus into the editor.
     var focusRequest = 0
@@ -33,42 +34,41 @@ final class TranslationController {
     func translate(quality: Bool? = nil) {
         guard canTranslate else { return }
         task?.cancel()
-        guard let key = Keychain.read() else {
-            needsKey = true
-            phase = .failed(OpenRouterError.noKey.localizedDescription)
-            return
-        }
-        needsKey = false
+        keyProvider = nil
 
         let useQuality = quality ?? self.useQuality
-        let defaults = UserDefaults.standard
-        let first = defaults.string(forKey: useQuality ? Pref.qualityModel : Pref.fastModel) ?? ""
-        let second = defaults.string(forKey: useQuality ? Pref.fastModel : Pref.qualityModel) ?? ""
-        let models = defaults.bool(forKey: Pref.fallback) && !second.isEmpty && second != first ? [first, second] : [first]
+        let primary = Route.load(useQuality ? .quality : .fast)
+        let backup = Route.load(useQuality ? .fast : .quality)
+        let routes = UserDefaults.standard.bool(forKey: Pref.fallback) && backup != primary ? [primary, backup] : [primary]
 
-        let route = resolution
+        let resolved = resolution
         let text = input
-        let client = OpenRouter(key: key, models: models)
         let start = Date()
         output = ""
         formattingChanged = false
         phase = .streaming
 
         task = Task {
-            do {
-                for try await piece in client.stream(text: text, from: route.from.englishName, to: route.to.englishName) {
-                    output += piece
+            var firstError: Error?
+            for route in routes {
+                do {
+                    for try await piece in Engine.stream(route, text: text, from: resolved.from.englishName, to: resolved.to.englishName) {
+                        output += piece
+                    }
+                    guard !Task.isCancelled else { return }
+                    lastRoute = "\(resolved.from.rawValue) → \(resolved.to.rawValue) · \(route.model.isEmpty ? route.provider.name : route.model)"
+                    lastSeconds = Date().timeIntervalSince(start)
+                    formattingChanged = text.fenceCount != output.fenceCount
+                    phase = .done
+                    return
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    firstError = firstError ?? error
+                    if !output.isEmpty { break } // never splice two models' answers together
                 }
-                guard !Task.isCancelled else { return }
-                lastRoute = "\(route.from.rawValue) → \(route.to.rawValue) · \(useQuality ? "quality" : "fast")"
-                lastSeconds = Date().timeIntervalSince(start)
-                formattingChanged = text.fenceCount != output.fenceCount
-                phase = .done
-            } catch {
-                guard !Task.isCancelled else { return }
-                if (error as? OpenRouterError)?.needsKey == true { needsKey = true }
-                phase = .failed(error.localizedDescription)
             }
+            keyProvider = (firstError as? EngineError)?.keyProvider
+            phase = .failed(firstError?.localizedDescription ?? "Translation failed.")
         }
     }
 

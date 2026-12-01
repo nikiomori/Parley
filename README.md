@@ -1,11 +1,12 @@
 # Parley
 
 A native macOS translator that grows out of the notch. Select or paste text, press ⌘↩, and get a
-Markdown-faithful translation streamed from any model on [OpenRouter](https://openrouter.ai).
+Markdown-faithful translation from the model you choose: an API, your ChatGPT, Claude or Google
+subscription, Apple's on-device model, or a local one.
 
 ![Parley's shelf open under the notch: French Markdown detected, English chosen as the target](docs/media/demo.gif)
 
-<sub>[Watch as MP4](docs/media/demo.mp4). Recorded before an OpenRouter key was added, so the right side asks for one.</sub>
+<sub>[Watch as MP4](docs/media/demo.mp4). Recorded before any key was added, so the right side asks for one.</sub>
 
 - **Lives in the notch.** Hover the notch or press ⌥Space and a black shelf opens over the menu bar.
   Macs without a notch get a menu bar icon that drops the same shelf.
@@ -19,26 +20,40 @@ Markdown-faithful translation streamed from any model on [OpenRouter](https://op
   Markdown gives the source.
 - **You trigger it.** Translation runs on the button (⌘↩). Optional *paste to translate* starts it when
   you paste into the empty field.
-- **Your key, your model.** Bring an OpenRouter key (stored in Keychain) and choose a Fast and a
-  Quality model. If one fails, OpenRouter falls back to the other.
+- **Any model.** Pick a provider and model for the Fast and Quality buttons. If one fails, the other
+  takes over.
 
 ## Screenshots
 
-| The label says English, the text is French | Docked to the side | Settings |
+| The label says English, the text is French | Docked to the side | Models |
 | --- | --- | --- |
-| <img src="docs/media/shelf-mismatch.png" alt="The source pill reads French, not English, with a note offering Keep English" width="520"> | <img src="docs/media/dock.png" alt="Parley docked as a tall black column" width="200"> | <img src="docs/media/settings.png" alt="Settings: paste to translate, open on notch hover, open at login" width="320"> |
+| <img src="docs/media/shelf-mismatch.png" alt="The source pill reads French, not English, with a note offering Keep English" width="520"> | <img src="docs/media/dock.png" alt="Parley docked as a tall black column" width="200"> | <img src="docs/media/settings-model.png" alt="Model settings: Apple Intelligence on device for Fast, ChatGPT plan through the Codex CLI for Quality" width="320"> |
+
+## Models
+
+| | Provider | What you need |
+| --- | --- | --- |
+| API key | OpenAI, Anthropic, Google Gemini, OpenRouter, Mistral, Groq, DeepSeek, xAI | A key from the provider. Settings › Model › Load models lists what your key can use. |
+| Subscription | ChatGPT plan, Claude plan, Google account | The vendor's own CLI, signed in: [Codex](https://github.com/openai/codex), [Claude Code](https://code.claude.com/docs) or [Gemini CLI](https://github.com/google-gemini/gemini-cli). Parley runs it with your text on standard input. |
+| On this Mac | Apple Intelligence | macOS 26 or later with Apple Intelligence on. Free, private, offline. |
+| Local server | Ollama, LM Studio, any OpenAI-compatible URL | The server running, with a model pulled. |
+
+Subscriptions go through the official CLIs on purpose: Parley never reads or copies a plan's sign-in.
+Codex runs as an agent, so it is the slowest route. Google Gemini's free API tier (key from
+[AI Studio](https://aistudio.google.com/apikey)) is the cheapest way to start with a cloud model.
 
 ## Requirements
 
-- macOS 14 Sonoma or later
+- macOS 14 Sonoma or later (Apple's on-device model needs macOS 26)
 - Xcode 26 / Swift 6.2 to build
-- An OpenRouter API key: <https://openrouter.ai/keys>
+- One of the models above
 
 ## Build and run
 
 ```sh
 swift run                 # run from the terminal while developing
-swift test                # language lock, stream parser and Markdown renderer
+swift test                # language lock, stream parsers, CLI safety, Markdown renderer
+PARLEY_LIVE=claude-code,codex,apple,ollama=qwen3:4b swift test --filter liveProviders  # real translations
 scripts/build-app.sh      # build/Parley.app, ad-hoc signed
 ```
 
@@ -66,15 +81,16 @@ access the first time. Ad-hoc builds may need it granted again after each rebuil
 | `parley://open?text=Bonjour` | Opens the panel with that text |
 | `parley://open?from=en` | Sets the source label (`auto` for detection) |
 | `parley://open?dock=1` | Docks to the side (`0` returns to the notch) |
-| `parley://settings` | Opens Settings |
+| `parley://settings?tab=model` | Opens Settings, optionally on a tab (`general`, `languages`, `model`, `shortcuts`) |
 
 Links never start a translation, so a web page can't spend your OpenRouter credits.
 
 ## Privacy
 
 Language detection runs on your Mac with Apple's NaturalLanguage framework. The only network request
-is the translation itself: your text and the system prompt go to OpenRouter and the model you chose.
-The key lives in your login Keychain. There is no analytics and no telemetry.
+is the translation itself: your text and the system prompt go to the provider you chose, and with
+Apple's model or a local server they don't leave your Mac at all. Keys live in your login Keychain.
+There is no analytics and no telemetry.
 
 ## How it's built
 
@@ -87,8 +103,9 @@ Swift Package Manager, AppKit windows around one SwiftUI view, no third-party de
 | `TranslatorView.swift` | The black panel UI shared by shelf and dock |
 | `TextViews.swift` | Markdown editor (paste hook, Esc) and rendered output |
 | `Markdown.swift` | Live input styling, Foundation-based rendering, clipboard |
-| `TranslationController.swift` | State, model choice, streaming, cancel |
-| `OpenRouter.swift` | Request, server-sent events parser, error mapping |
+| `TranslationController.swift` | State, Fast/Quality routes, fallback, streaming, cancel |
+| `Providers.swift` | Every provider: endpoint, key link, suggested models, setup notes |
+| `Engines.swift` | Chat Completions, Anthropic Messages, subscription CLIs, Apple Foundation Models |
 | `Language.swift` | Detection and the language lock rule |
 | `SettingsView.swift`, `Prefs.swift`, `Keychain.swift` | Settings and storage |
 

@@ -1,21 +1,27 @@
 import Foundation
 import NaturalLanguage
 
-/// UserDefaults keys. The API key is not here: it lives in Keychain.
-enum Pref {
+/// UserDefaults keys. API keys are not here: they live in Keychain.
+nonisolated enum Pref {
     static let pasteToTranslate = "pasteToTranslate"
     static let notchHover = "notchHover"
     static let lockCodes = "lock"
     static let fastModel = "fastModel"
     static let qualityModel = "qualityModel"
     static let fallback = "fallback"
+    static let customBaseURL = "customBaseURL"
+    static func provider(_ slot: Route.Slot) -> String { "\(slot.rawValue)Provider" }
+    static func model(_ slot: Route.Slot) -> String { slot == .fast ? fastModel : qualityModel }
     static let docked = "docked"
+    static let settingsTab = "settingsTab"
 
     static func register() {
         UserDefaults.standard.register(defaults: [
             pasteToTranslate: false,
             notchHover: true,
             lockCodes: defaultLock,
+            provider(.fast): Provider.openRouter.rawValue,
+            provider(.quality): Provider.openRouter.rawValue,
             fastModel: "google/gemini-2.5-flash",
             qualityModel: "anthropic/claude-sonnet-4.5",
             fallback: true,

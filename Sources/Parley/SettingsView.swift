@@ -3,14 +3,16 @@ import ServiceManagement
 import SwiftUI
 
 struct SettingsView: View {
+    @AppStorage(Pref.settingsTab) private var tab = "general"
+
     var body: some View {
-        TabView {
-            GeneralSettings().tabItem { Label("General", systemImage: "gearshape") }
-            LanguageSettings().tabItem { Label("Languages", systemImage: "character.bubble") }
-            ModelSettings().tabItem { Label("Model", systemImage: "sparkles") }
-            ShortcutSettings().tabItem { Label("Shortcuts", systemImage: "keyboard") }
+        TabView(selection: $tab) {
+            GeneralSettings().tabItem { Label("General", systemImage: "gearshape") }.tag("general")
+            LanguageSettings().tabItem { Label("Languages", systemImage: "character.bubble") }.tag("languages")
+            ModelSettings().tabItem { Label("Model", systemImage: "sparkles") }.tag("model")
+            ShortcutSettings().tabItem { Label("Shortcuts", systemImage: "keyboard") }.tag("shortcuts")
         }
-        .frame(width: 540, height: 380)
+        .frame(width: 580, height: 560)
     }
 }
 
@@ -79,35 +81,121 @@ private struct LanguageSettings: View {
 }
 
 private struct ModelSettings: View {
-    @AppStorage(Pref.fastModel) private var fast = ""
-    @AppStorage(Pref.qualityModel) private var quality = ""
     @AppStorage(Pref.fallback) private var fallback = true
-    @State private var key = Keychain.read() ?? ""
-    @State private var saved = false
 
     var body: some View {
         Form {
+            RouteEditor(slot: .fast, title: "Fast (default)")
+            RouteEditor(slot: .quality, title: "Quality (⌥⌘↩)")
             Section {
-                HStack {
-                    SecureField("OpenRouter key", text: $key)
-                    Button("Save") {
-                        Keychain.save(key.trimmingCharacters(in: .whitespacesAndNewlines))
-                        saved = true
-                    }
-                }
-                Link("Get a key at openrouter.ai/keys", destination: URL(string: "https://openrouter.ai/keys")!)
+                Toggle("If one fails, try the other", isOn: $fallback)
             } footer: {
-                Text(saved ? "Saved in Keychain." : "Stored in Keychain and sent only in the Authorization header.")
-            }
-            Section {
-                TextField("Fast (default)", text: $fast)
-                TextField("Quality (⌥⌘↩)", text: $quality)
-                Toggle("If one model fails, try the other", isOn: $fallback)
-            } footer: {
-                Text("Any OpenRouter model id. Fallback is done by OpenRouter.")
+                Text("API keys stay in Keychain. Subscriptions run the vendor's own CLI with your plan; nothing is copied from it.")
             }
         }
         .formStyle(.grouped)
+    }
+}
+
+/// Provider, model and key for one of the shelf's Fast / Quality slots.
+private struct RouteEditor: View {
+    let slot: Route.Slot
+    let title: String
+    @AppStorage private var providerID: String
+    @AppStorage private var model: String
+    @AppStorage(Pref.customBaseURL) private var customBaseURL = ""
+    @State private var key = ""
+    @State private var loaded: [String] = []
+    @State private var note: String?
+
+    init(slot: Route.Slot, title: String) {
+        self.slot = slot
+        self.title = title
+        _providerID = AppStorage(wrappedValue: Provider.openRouter.rawValue, Pref.provider(slot))
+        _model = AppStorage(wrappedValue: "", Pref.model(slot))
+    }
+
+    private var provider: Provider { Provider(rawValue: providerID) ?? .openRouter }
+    private var choosesModel: Bool {
+        if case .apple = provider.wire { return false }
+        return true
+    }
+
+    var body: some View {
+        Section(title) {
+            Picker("Provider", selection: $providerID) {
+                ForEach(Provider.Group.allCases, id: \.self) { group in
+                    Section(group.rawValue) {
+                        ForEach(Provider.grouped(group)) { Text($0.name).tag($0.rawValue) }
+                    }
+                }
+            }
+            .onChange(of: providerID) {
+                model = provider.suggestedModels.first ?? ""
+                loaded = []
+                refresh()
+            }
+
+            if provider == .custom {
+                TextField("Base URL", text: $customBaseURL, prompt: Text("http://localhost:8080/v1"))
+            }
+            if provider.acceptsKey {
+                HStack {
+                    SecureField(provider.needsKey ? "API key" : "API key (optional)", text: $key)
+                    Button("Save") {
+                        Keychain.save(key.trimmingCharacters(in: .whitespacesAndNewlines), for: provider)
+                        note = "Saved in Keychain."
+                    }
+                    if let url = provider.keyURL { Link("Get a key", destination: url) }
+                }
+            }
+            if choosesModel {
+                HStack {
+                    TextField("Model", text: $model, prompt: Text(provider.group == .subscription ? "The CLI's default" : "Model id"))
+                    if !(provider.group == .subscription && provider.suggestedModels.isEmpty) {
+                    Menu("Models") {
+                        ForEach(loaded.isEmpty ? provider.suggestedModels : loaded, id: \.self) { id in
+                            Button(id) { model = id }
+                        }
+                        if provider.group != .subscription {
+                            Divider()
+                            Button("Load from \(provider.name)") { load() }
+                        }
+                    }
+                    .fixedSize()
+                    }
+                }
+            }
+            if let text = note ?? provider.setup {
+                Text(text).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .onAppear(perform: refresh)
+    }
+
+    private func refresh() {
+        key = Keychain.read(provider) ?? ""
+        note = nil
+        guard case .cli(let tool) = provider.wire else { return }
+        let current = provider
+        Task {
+            let path = await CLI.locate(tool)
+            guard current == provider else { return }
+            note = path.map { "Found \($0). If translations fail, run \(tool) once in Terminal to sign in." } ?? current.setup
+        }
+    }
+
+    private func load() {
+        let current = provider
+        note = "Loading…"
+        Task {
+            do {
+                loaded = try await Engine.models(current)
+                note = "\(loaded.count) models from \(current.name)."
+            } catch {
+                note = error.localizedDescription
+            }
+        }
     }
 }
 

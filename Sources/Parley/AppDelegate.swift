@@ -40,11 +40,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     /// parley://open?text=…&from=fr&dock=1 opens the panel with text, for Shortcuts, Raycast or Alfred;
-    /// parley://settings opens Settings.
+    /// parley://settings?tab=model opens Settings on a tab.
     /// It never translates by itself, so a web page can't spend the user's credits.
     func application(_ application: NSApplication, open urls: [URL]) {
         for url in urls where url.scheme == "parley" {
-            if url.host == "settings" { openSettings(); continue }
+            if url.host == "settings" {
+                let tab = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "tab" }?.value
+                if let tab { UserDefaults.standard.set(tab, forKey: Pref.settingsTab) }
+                openSettings()
+                continue
+            }
             let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
             func value(_ name: String) -> String? { items.first { $0.name == name }?.value }
             if let text = value("text") { controller.input = text }
@@ -82,7 +87,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func show(byHover: Bool = false) {
         openedByHover = byHover
         panel.hasInteracted = false
-        if Keychain.read() == nil { controller.needsKey = true } // first run: ask for the key up front
+        // First run: ask for the key up front instead of after the first Translate.
+        let provider = Route.load(.fast).provider
+        if provider.needsKey, Keychain.read(provider) == nil { controller.keyProvider = provider }
         layout()
         let animate = !panel.isVisible && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         if animate { panel.alphaValue = 0 }

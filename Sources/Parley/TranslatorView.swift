@@ -94,7 +94,9 @@ struct TranslatorView: View {
             Text("Parley").font(.system(size: 15, weight: .semibold))
             Spacer(minLength: c.isDocked ? 8 : 240) // keeps the camera housing clear
             Button("Fast") { c.useQuality = false }.buttonStyle(Pill(on: !c.useQuality, height: 30))
+                .help(Route.load(.fast).label)
             Button("Quality") { c.useQuality = true }.buttonStyle(Pill(on: c.useQuality, height: 30))
+                .help(Route.load(.quality).label)
             iconButton(c.isDocked ? "menubar.arrow.up.rectangle" : "sidebar.right",
                        label: c.isDocked ? "Return to the notch" : "Dock to the side", action: actions.toggleDock)
             iconButton("slider.horizontal.3", label: "Settings", action: actions.openSettings)
@@ -240,15 +242,18 @@ struct TranslatorView: View {
 
     @ViewBuilder
     private var resultContent: some View {
-        if c.needsKey {
-            KeyEntry {
-                c.needsKey = false
+        if let provider = c.keyProvider {
+            KeyEntry(provider: provider, otherProvider: actions.openSettings) {
+                c.keyProvider = nil
                 if c.canTranslate { c.translate() }
             }
         } else if case .failed(let message) = c.phase {
             VStack(alignment: .leading, spacing: 10) {
-                Text(message).font(.system(size: 15, weight: .semibold))
-                Button("Retry") { c.translate() }.buttonStyle(Pill(on: true))
+                Text(message).font(.system(size: 15, weight: .semibold)).fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 6) {
+                    Button("Retry") { c.translate() }.buttonStyle(Pill(on: true))
+                    Button("Change model", action: actions.openSettings).buttonStyle(Pill())
+                }
             }
         } else if c.output.isEmpty && c.phase != .streaming {
             VStack(spacing: 10) {
@@ -283,7 +288,7 @@ struct TranslatorView: View {
     private var status: String {
         switch c.phase {
         case .idle: pasteToTranslate ? "paste-to-translate on" : "⌘↩ translates"
-        case .streaming: "streaming · openrouter"
+        case .streaming: "streaming · \(Route.load(c.useQuality ? .quality : .fast).provider.name.lowercased())"
         case .done: c.lastRoute + String(format: " · %.1f s", c.lastSeconds) + (c.formattingChanged ? " · formatting may have changed" : "")
         case .stopped: "stopped"
         case .failed: "not translated"
@@ -340,36 +345,43 @@ struct TranslatorView: View {
     }
 }
 
-/// Shown where the translation would be when there is no usable key.
+/// Shown where the translation would be when the chosen provider has no usable key.
 struct KeyEntry: View {
+    var provider: Provider
+    var otherProvider: () -> Void
     var onSaved: () -> Void
     @State private var key = ""
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Connect OpenRouter").font(.system(size: 17, weight: .bold))
+            Text("Connect \(provider.name)").font(.system(size: 17, weight: .bold))
             Text("Your own key, kept in Keychain. Text goes only to the model you pick.")
                 .font(.system(size: 13)).foregroundStyle(Palette.sub)
             HStack(spacing: 8) {
-                SecureField("sk-or-v1-…", text: $key)
+                SecureField("API key", text: $key)
                     .textFieldStyle(.plain)
                     .font(.system(size: 14, design: .monospaced))
                     .padding(.horizontal, 14)
                     .frame(height: 38)
                     .background(Capsule().fill(Palette.pill))
-                    .accessibilityLabel("OpenRouter API key")
+                    .accessibilityLabel("\(provider.name) API key")
                     .onSubmit(save)
                 Button("Save", action: save).buttonStyle(Pill(on: !key.isEmpty, height: 38)).disabled(key.isEmpty)
             }
-            Link("Get a key at openrouter.ai/keys", destination: URL(string: "https://openrouter.ai/keys")!)
-                .font(.system(size: 13))
+            HStack(spacing: 14) {
+                if let url = provider.keyURL {
+                    Link("Get a key", destination: url).font(.system(size: 13))
+                }
+                Button("Use a subscription or Apple's model instead", action: otherProvider)
+                    .buttonStyle(.plain).font(.system(size: 13)).foregroundStyle(Palette.sub)
+            }
         }
     }
 
     private func save() {
         let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        Keychain.save(trimmed)
+        Keychain.save(trimmed, for: provider)
         key = ""
         onSaved()
     }
