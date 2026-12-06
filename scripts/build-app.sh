@@ -5,7 +5,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 
-VERSION="${VERSION:-0.1.0}"
+VERSION="${VERSION:-0.2.0}"
 BUNDLE_ID="${BUNDLE_ID:-dev.parley.Parley}"
 APP=build/Parley.app
 
