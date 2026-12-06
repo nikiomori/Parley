@@ -32,6 +32,14 @@
   to the first.
 - **Markdown in and out.** Input is styled as you type; the result is rendered. **Copy** gives rich text,
   **Copy Markdown** (⌘⇧C) gives the source.
+- **Tables, box-drawn ones too.** Tables show as clean rows with hairlines between them. A table a terminal printed (┌─┬─┐ │ ├─┼─┤, or +---+) goes to the model
+  as a Markdown table and comes back drawn as a box, its columns resized to the translated text.
+- **Tell it what the text is.** Tag the text as code, a formal document, casual chat, or slang about
+  gaming, tech or finance, and the model uses that register and vocabulary.
+- **Files.** Open, or drop anywhere on the shelf (or onto the notch), text, Markdown, code, subtitles, Word, RTF, HTML or PDF. Save the
+  translation next to the original as `report.fr.md`.
+- **Room for long translations.** Once there's a translation, its card takes the larger share, and the
+  shelf grows down toward the Dock while a long one comes in.
 - **You trigger it.** Translation runs on the button (⌘↩). Turn on *paste to translate* to start it when
   you paste into an empty field.
 - **Any model.** Pick a provider and model for the Fast and Quality buttons. If one fails, the other
@@ -155,7 +163,8 @@ because Xcode builds a package as an app only from a `.swiftpm` folder.
 | `TranslatorView.swift` | The black panel UI shared by shelf and dock |
 | `TextViews.swift` | Markdown editor (paste hook, Esc) and rendered output |
 | `Markdown.swift` | Live input styling, Foundation-based rendering, clipboard |
-| `TranslationController.swift` | State, Fast/Quality routes, fallback, streaming, cancel |
+| `TextTable.swift` | Box-drawn tables to Markdown for the model, and back to boxes |
+| `TranslationController.swift` | State, Fast/Quality routes, fallback, streaming, cancel, reading files |
 | `Providers.swift` | Every provider: endpoint, key link, suggested models, setup notes |
 | `Engines.swift` | Chat Completions, Anthropic Messages, Apple Foundation Models |
 | `Usage.swift` | Token usage from every stream format, pricing, the 30-day log |

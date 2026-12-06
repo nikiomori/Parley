@@ -8,6 +8,12 @@ struct ShellActions {
     var replace: () -> Void
     var escape: () -> Void
     var hoverChanged: (Bool) -> Void
+    var openFile: () -> Void
+    /// A file dropped on the panel.
+    var openURL: (URL) -> Void
+    var saveFile: () -> Void
+    /// The translation is this much taller than its card (negative: shorter). The shelf grows to fit.
+    var outputOverflow: (CGFloat) -> Void = { _ in }
 }
 
 /// Monochrome: a black shell, the text you give on a dark card, the translation on a white one.
@@ -280,6 +286,7 @@ struct TranslatorView: View {
     @AppStorage(Pref.fastModel) private var fastModel = ""
     @AppStorage(Pref.qualityModel) private var qualityModel = ""
     @State private var flash: String?
+    @State private var dropping = false
     @Namespace private var thumbs
 
     private func say(_ message: String) {
@@ -302,11 +309,34 @@ struct TranslatorView: View {
         .padding(.bottom, 14)
         .background(qualityShortcut)
         .background(ShelfShape(docked: c.isDocked).fill(Palette.shell))
+        .overlay { if dropping { dropHint } }
+        // Anywhere on the panel; the editor takes drops over itself the same way.
+        .dropDestination(for: URL.self) { urls, _ in
+            guard let url = urls.first(where: \.isFileURL) else { return false }
+            actions.openURL(url)
+            return true
+        } isTargeted: { dropping = $0 }
         .foregroundStyle(Palette.ink)
         .modifier(Reveal(shown: c.revealed, docked: c.isDocked, from: c.revealFrom))
         .environment(\.colorScheme, .dark)
         .onHover(perform: actions.hoverChanged)
-        .onChange(of: c.input) { c.keepLabel = false }
+        .onChange(of: c.input) {
+            c.keepLabel = false
+            if c.input.isEmpty { c.file = nil }
+        }
+    }
+
+    private var dropHint: some View {
+        RoundedRectangle(cornerRadius: 22, style: .continuous)
+            .strokeBorder(Color.white, style: StrokeStyle(lineWidth: 1.5, dash: [5, 4]))
+            .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Palette.shell.opacity(0.8)))
+            .overlay {
+                Label("Drop to translate the file", systemImage: "doc.badge.plus")
+                    .font(.system(size: 17, weight: .semibold))
+            }
+            .padding(.horizontal, c.isDocked ? 8 : 8 + ShelfShape.ear)
+            .padding(.vertical, 8)
+            .allowsHitTesting(false)
     }
 
     /// ⌥⌘↩ translates with the Quality model; it has no button of its own.
@@ -367,15 +397,29 @@ struct TranslatorView: View {
     // MARK: Cards
 
     /// The text on a dark card, the translation on white, Translate where they meet.
+    /// Once there's a translation, its card takes the larger share.
     private func cards(_ r: LanguageResolver.Result) -> some View {
-        let layout = c.isDocked ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(spacing: 10))
-        return layout {
-            source(r)
-            target(r)
+        let share: CGFloat = c.output.isEmpty && c.phase != .streaming ? 0.5 : 0.4
+        let gap: CGFloat = 10
+        return GeometryReader { g in
+            let along = c.isDocked ? g.size.height : g.size.width
+            let first = (along - gap) * share
+            let meet = first + gap / 2 - bridgeRadius
+            let layout = c.isDocked ? AnyLayout(VStackLayout(spacing: gap)) : AnyLayout(HStackLayout(spacing: gap))
+            layout {
+                source(r).frame(width: c.isDocked ? nil : first, height: c.isDocked ? first : nil)
+                target(r)
+            }
+            .overlay(alignment: c.isDocked ? .top : .leading) {
+                bridge.offset(x: c.isDocked ? 0 : meet, y: c.isDocked ? meet : 0)
+            }
         }
-        .overlay { bridge } // both cards take an equal share, so the centre is where they meet
+        .animation(.snappy(duration: 0.35), value: share)
         .frame(maxHeight: .infinity)
     }
+
+    /// Half the bridge: its 50-point button and 6-point rim.
+    private var bridgeRadius: CGFloat { 31 }
 
     /// Clear of the bridge, on the side of each card that meets it.
     private var bridgeRoom: CGFloat { 30 }
@@ -426,18 +470,27 @@ struct TranslatorView: View {
         let mismatch = r.mismatch && !c.keepLabel && c.canTranslate
         return VStack(alignment: .leading, spacing: 14) {
             ViewThatFits(in: .horizontal) {
-                HStack(spacing: 8) { sourceMenu(r); if mismatch { treatAs(r) } }
-                VStack(alignment: .leading, spacing: 6) { sourceMenu(r); if mismatch { treatAs(r) } }
+                HStack(spacing: 8) { sourceMenu(r); kindMenu; fileButton; if mismatch { treatAs(r) } }
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 8) { sourceMenu(r); kindMenu; fileButton }
+                    if mismatch { treatAs(r) }
+                }
+                VStack(alignment: .leading, spacing: 6) {
+                    sourceMenu(r)
+                    HStack(spacing: 8) { kindMenu; fileButton }
+                    if mismatch { treatAs(r) }
+                }
             }
             ZStack(alignment: .topLeading) {
                 MarkdownEditor(
                     text: $c.input, focusRequest: c.focusRequest,
                     onPasteIntoEmpty: { if pasteToTranslate { c.translate() } },
-                    onEscape: actions.escape)
+                    onEscape: actions.escape,
+                    onDropFile: actions.openURL)
                 if c.input.isEmpty {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("Paste, type or drop text").font(.system(size: 17))
-                        Text(pasteToTranslate ? "Pasting into this empty field translates right away." : "Markdown is kept, from headings to tables.")
+                        Text("Paste, type or drop text or a file").font(.system(size: 17))
+                        Text(pasteToTranslate ? "Pasting into this empty field translates right away." : "Markdown and tables are kept, box-drawn ones too.")
                             .font(.system(size: 13))
                     }
                     .foregroundStyle(Palette.inkSub)
@@ -451,6 +504,63 @@ struct TranslatorView: View {
         .padding(.bottom, c.isDocked ? bridgeRoom : 14)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Palette.sourceCard))
+    }
+
+    /// What the text is: General, Code, Formal, slang of a topic… Sent to the model with the text.
+    private var kindMenu: some View {
+        Menu {
+            Picker("Text type", selection: $c.kind) {
+                ForEach(TextKind.allCases) { kind in Label(kind.name, systemImage: kind.symbol).tag(kind) }
+            }
+            .pickerStyle(.inline)
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: c.kind.symbol).font(.system(size: 11, weight: .semibold))
+                Text(c.kind == .general ? "Type" : c.kind.name).font(.system(size: 12.5, weight: .semibold)).lineLimit(1)
+            }
+            .padding(.horizontal, 12)
+            .frame(height: 32)
+            .background(Capsule().fill(c.kind == .general ? Palette.chip : Color.white))
+            .foregroundStyle(c.kind == .general ? Palette.inkSub : Palette.cardInk)
+            .contentShape(Capsule())
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help("What the text is: the model picks its register and vocabulary to match")
+        .accessibilityLabel("Text type: \(c.kind.name)")
+    }
+
+    /// Open a file; once one is open, its name, with a way to let it go.
+    @ViewBuilder
+    private var fileButton: some View {
+        if let file = c.file {
+            HStack(spacing: 6) {
+                Image(systemName: "doc.text").font(.system(size: 11, weight: .semibold))
+                Text(file.lastPathComponent).font(.system(size: 12.5, weight: .semibold)).lineLimit(1).truncationMode(.middle)
+                Button {
+                    c.file = nil
+                    c.input = ""
+                } label: {
+                    Image(systemName: "xmark").font(.system(size: 9, weight: .bold))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Close \(file.lastPathComponent)")
+            }
+            .padding(.horizontal, 12)
+            .frame(height: 32, alignment: .leading)
+            .frame(maxWidth: 200, alignment: .leading)
+            .background(Capsule().fill(Palette.chip))
+            .foregroundStyle(Palette.ink)
+            .fixedSize(horizontal: false, vertical: true)
+            .help(file.path)
+        } else {
+            Button(action: actions.openFile) { Image(systemName: "doc.badge.plus") }
+                .buttonStyle(Round(dark: true, size: 32))
+                .help("Translate a file: text, Markdown, code, subtitles, Word, RTF, HTML or PDF")
+                .accessibilityLabel("Open a file")
+        }
     }
 
     private func treatAs(_ r: LanguageResolver.Result) -> some View {
@@ -576,7 +686,7 @@ struct TranslatorView: View {
             }
             .frame(maxHeight: .infinity)
         } else {
-            MarkdownOutput(markdown: c.output, follow: c.phase == .streaming)
+            MarkdownOutput(markdown: c.output, follow: c.phase == .streaming, onOverflow: actions.outputOverflow)
         }
     }
 
@@ -680,15 +790,16 @@ struct TranslatorView: View {
     private var tools: some View {
         HStack(spacing: 6) {
             Button {
-                Clipboard.copyRich(c.output); say("copied")
+                Clipboard.copyRich(c.output, plain: c.result); say("copied")
             } label: {
                 if c.isDocked { Image(systemName: "doc.on.doc") } else { Label("Copy", systemImage: "doc.on.doc") }
             }
             .buttonStyle(Pill(on: c.isTranslated, height: 34, raised: true))
             .help("Copy")
             .accessibilityLabel("Copy")
-            toolIcon("number", label: "Copy Markdown (⌘⇧C)") { Clipboard.copyPlain(c.output); say("copied as markdown") }
+            toolIcon("number", label: "Copy Markdown (⌘⇧C)") { Clipboard.copyPlain(c.result); say("copied as markdown") }
                 .keyboardShortcut("c", modifiers: [.command, .shift])
+            toolIcon("square.and.arrow.down", label: "Save as \(c.saveName)", action: actions.saveFile)
             #if os(macOS)
             toolIcon("arrow.left.arrow.right", label: "Replace the selection in the app you were using", action: actions.replace)
             #endif

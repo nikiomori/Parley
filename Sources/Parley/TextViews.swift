@@ -24,6 +24,38 @@ private func scrolling(_ textView: NSTextView) -> NSScrollView {
 final class EditorTextView: NSTextView {
     var onPasteIntoEmpty: (() -> Void)?
     var onEscape: (() -> Void)?
+    var onDropFile: ((URL) -> Void)?
+
+    // A file dropped from Finder is opened for translation, not inserted as its path.
+    private func file(_ sender: NSDraggingInfo) -> URL? {
+        guard onDropFile != nil else { return nil }
+        return (sender.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL])?.first
+    }
+
+    override var acceptableDragTypes: [NSPasteboard.PasteboardType] { super.acceptableDragTypes + [.fileURL] }
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        file(sender) != nil ? .copy : super.draggingEntered(sender)
+    }
+
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+        file(sender) != nil ? .copy : super.draggingUpdated(sender)
+    }
+
+    override func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        file(sender) != nil || super.prepareForDragOperation(sender)
+    }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        guard let url = file(sender) else { return super.performDragOperation(sender) }
+        onDropFile?(url)
+        return true
+    }
+
+    override func concludeDragOperation(_ sender: NSDraggingInfo?) {
+        if let sender, file(sender) != nil { return } // nothing was inserted, so no caret to settle
+        super.concludeDragOperation(sender)
+    }
 
     /// Always paste plain text, so what you paste is exactly what gets sent.
     override func paste(_ sender: Any?) {
@@ -34,6 +66,13 @@ final class EditorTextView: NSTextView {
 
     /// Esc stops or closes instead of opening the completion list.
     override func cancelOperation(_ sender: Any?) { onEscape?() }
+
+    /// Box tables are sized to the width: style again when it changes.
+    override func setFrameSize(_ newSize: NSSize) {
+        let changed = abs(newSize.width - frame.width) >= 1
+        super.setFrameSize(newSize)
+        if changed, let textStorage, textStorage.length > 0 { MarkdownStyle.highlight(textStorage) }
+    }
 }
 
 struct MarkdownEditor: NSViewRepresentable {
@@ -41,6 +80,7 @@ struct MarkdownEditor: NSViewRepresentable {
     var focusRequest: Int
     var onPasteIntoEmpty: () -> Void
     var onEscape: () -> Void
+    var onDropFile: (URL) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(text: $text) }
 
@@ -57,6 +97,7 @@ struct MarkdownEditor: NSViewRepresentable {
         textView.delegate = context.coordinator
         textView.textStorage?.delegate = context.coordinator
         textView.setAccessibilityLabel("Text to translate")
+        textView.updateDragTypeRegistration() // picks up file drops
         return scrolling(textView)
     }
 
@@ -65,6 +106,7 @@ struct MarkdownEditor: NSViewRepresentable {
         context.coordinator.text = $text
         textView.onPasteIntoEmpty = onPasteIntoEmpty
         textView.onEscape = onEscape
+        textView.onDropFile = onDropFile
         if textView.string != text { textView.string = text }
         if context.coordinator.focusRequest != focusRequest {
             context.coordinator.focusRequest = focusRequest
@@ -89,15 +131,39 @@ struct MarkdownEditor: NSViewRepresentable {
     }
 }
 
+/// The translation's text: rendered for the view's own width, and again when the width changes,
+/// so tables fit the card.
+final class OutputTextView: NSTextView {
+    var markdown = "" { didSet { if markdown != oldValue { render() } } }
+    var onOverflow: (CGFloat) -> Void = { _ in }
+    private var renderedWidth: CGFloat = 0
+
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        if abs(newSize.width - renderedWidth) >= 1, !markdown.isEmpty { render() }
+    }
+
+    private func render() {
+        renderedWidth = frame.width
+        let room = frame.width - 2 * (textContainer?.lineFragmentPadding ?? 0) - 2 * textContainerInset.width
+        // ponytail: re-renders the whole text per streamed chunk; fine at translation sizes.
+        textStorage?.setAttributedString(MarkdownRender.attributed(markdown, width: room > 0 ? room : nil))
+        guard let layout = layoutManager, let container = textContainer, let scroll = enclosingScrollView else { return }
+        layout.ensureLayout(for: container)
+        let overflow = ceil(layout.usedRect(for: container).height) - scroll.contentView.bounds.height
+        DispatchQueue.main.async { [onOverflow] in onOverflow(overflow) } // not while SwiftUI is updating views
+    }
+}
+
 /// Rendered, selectable translation.
 struct MarkdownOutput: NSViewRepresentable {
     var markdown: String
     var follow: Bool
-
-    func makeCoordinator() -> Coordinator { Coordinator() }
+    var onOverflow: (CGFloat) -> Void = { _ in }
 
     func makeNSView(context: Context) -> NSScrollView {
-        let textView = NSTextView(usingTextLayoutManager: false)
+        let textView = OutputTextView(usingTextLayoutManager: false)
+        textView.textContainer?.replaceLayoutManager(RuledLayoutManager()) // hairlines between table rows
         textView.isEditable = false
         textView.isSelectable = true
         textView.linkTextAttributes = [.foregroundColor: NSColor(red: 0.1, green: 0.38, blue: 0.85, alpha: 1), .cursor: NSCursor.pointingHand]
@@ -106,14 +172,11 @@ struct MarkdownOutput: NSViewRepresentable {
     }
 
     func updateNSView(_ scroll: NSScrollView, context: Context) {
-        guard let textView = scroll.documentView as? NSTextView, context.coordinator.last != markdown else { return }
-        context.coordinator.last = markdown
-        // ponytail: re-renders the whole text per streamed chunk; fine at translation sizes.
-        textView.textStorage?.setAttributedString(MarkdownRender.attributed(markdown))
+        guard let textView = scroll.documentView as? OutputTextView, textView.markdown != markdown else { return }
+        textView.onOverflow = onOverflow
+        textView.markdown = markdown
         if follow { textView.scrollToEndOfDocument(nil) }
     }
-
-    final class Coordinator { var last: String? }
 }
 #else
 import UIKit
@@ -142,6 +205,16 @@ final class EditorTextView: UITextView {
     }
 
     @objc private func escape() { onEscape?() }
+
+    private var styledWidth: CGFloat = 0
+
+    /// Box tables are sized to the width: style again when it changes.
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard abs(bounds.width - styledWidth) >= 1 else { return }
+        styledWidth = bounds.width
+        if textStorage.length > 0 { MarkdownStyle.highlight(textStorage) }
+    }
 }
 
 struct MarkdownEditor: UIViewRepresentable {
@@ -150,6 +223,8 @@ struct MarkdownEditor: UIViewRepresentable {
     var focusRequest: Int
     var onPasteIntoEmpty: () -> Void
     var onEscape: () -> Void
+    /// Drops on iPad go through the file button; kept for the shared call.
+    var onDropFile: (URL) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(text: $text) }
 
@@ -188,15 +263,32 @@ struct MarkdownEditor: UIViewRepresentable {
     }
 }
 
+/// The translation's text: rendered for the view's own width, and again when the width changes.
+final class OutputTextView: UITextView {
+    var markdown = "" { didSet { if markdown != oldValue { render() } } }
+    private var renderedWidth: CGFloat = 0
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        if abs(bounds.width - renderedWidth) >= 1, !markdown.isEmpty { render() }
+    }
+
+    private func render() {
+        renderedWidth = bounds.width
+        attributedText = MarkdownRender.attributed(markdown, width: bounds.width > 0 ? bounds.width : nil)
+    }
+}
+
 /// Rendered, selectable translation.
 struct MarkdownOutput: UIViewRepresentable {
     var markdown: String
     var follow: Bool
+    /// The iPad's window doesn't grow; the text scrolls.
+    var onOverflow: (CGFloat) -> Void = { _ in }
 
-    func makeCoordinator() -> Coordinator { Coordinator() }
-
-    func makeUIView(context: Context) -> UITextView {
-        let textView = UITextView(usingTextLayoutManager: false)
+    func makeUIView(context: Context) -> OutputTextView {
+        let textView = OutputTextView(usingTextLayoutManager: false)
+        textView.textContainer.replaceLayoutManager(RuledLayoutManager()) // hairlines between table rows
         textView.isEditable = false
         textView.linkTextAttributes = [.foregroundColor: UIColor(red: 0.1, green: 0.38, blue: 0.85, alpha: 1)]
         textView.accessibilityLabel = "Translation"
@@ -204,13 +296,10 @@ struct MarkdownOutput: UIViewRepresentable {
         return textView
     }
 
-    func updateUIView(_ textView: UITextView, context: Context) {
-        guard context.coordinator.last != markdown else { return }
-        context.coordinator.last = markdown
-        textView.attributedText = MarkdownRender.attributed(markdown)
+    func updateUIView(_ textView: OutputTextView, context: Context) {
+        guard textView.markdown != markdown else { return }
+        textView.markdown = markdown
         if follow { textView.scrollRangeToVisible(NSRange(location: textView.textStorage.length, length: 0)) }
     }
-
-    final class Coordinator { var last: String? }
 }
 #endif

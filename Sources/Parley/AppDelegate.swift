@@ -25,7 +25,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             escape: { [unowned self] in escape() },
             hoverChanged: { [unowned self] inside in
                 if !inside, openedByHover, !panel.hasInteracted { hide() }
-            })
+            },
+            openFile: { [unowned self] in openFile() },
+            openURL: { [unowned self] url in
+                controller.open(url)
+                show() // a drop from Finder leaves the shelf without the keyboard; ⌘↩ should work next
+            },
+            saveFile: { [unowned self] in saveFile() },
+            outputOverflow: { [unowned self] in grow(by: $0) })
         let hosting = NSHostingView(rootView: TranslatorView(c: controller, actions: actions))
         hosting.sizingOptions = []
         panel.contentView = hosting
@@ -81,7 +88,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         } else {
             let frame = screen.frame
             let width = min(1040, frame.width - 160) + 2 * ShelfShape.ear
-            let height: CGFloat = 420
+            let height = Self.shelfHeight
             // Notched screens: flush with the top edge. Others: hang from the menu bar.
             let top = screen.safeAreaInsets.top > 0 ? frame.maxY : screen.visibleFrame.maxY
             panel.level = .statusBar
@@ -93,6 +100,61 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         controller.notchHeight = notch?.height ?? 0
         controller.revealFrom = notch.map { CGSize(width: $0.width / size.width, height: $0.height / size.height) }
             ?? CGSize(width: 0.32, height: 0.12)
+    }
+
+    private static let shelfHeight: CGFloat = 420
+
+    /// A long translation pulls the shelf down, up to the Dock; a new, short one lets it back up.
+    private func grow(by overflow: CGFloat) {
+        guard !controller.isDocked, panel.isVisible, let screen = panel.screen else { return }
+        let frame = panel.frame
+        let lowest = screen.visibleFrame.minY + 8
+        let height = min(max(Self.shelfHeight, frame.height + overflow), frame.maxY - lowest)
+        guard abs(height - frame.height) >= 1 else { return }
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.18
+            panel.animator().setFrame(NSRect(x: frame.minX, y: frame.maxY - height, width: frame.width, height: height), display: true)
+        }
+    }
+
+    // MARK: Files
+
+    private func openFile() {
+        let open = NSOpenPanel()
+        open.canChooseDirectories = false
+        open.allowsMultipleSelection = false
+        open.message = "Choose a file to translate"
+        present(open) { [self] in
+            if let url = open.url { controller.open(url) }
+        }
+    }
+
+    private func saveFile() {
+        let save = NSSavePanel()
+        save.nameFieldStringValue = controller.saveName
+        save.directoryURL = controller.file?.deletingLastPathComponent()
+        save.canCreateDirectories = true
+        let text = controller.result
+        present(save) { [self] in
+            guard let url = save.url else { return }
+            do {
+                try text.write(to: url, atomically: true, encoding: .utf8)
+            } catch {
+                let alert = NSAlert(error: error)
+                alert.window.level = NSWindow.Level(rawValue: panel.level.rawValue + 1)
+                alert.runModal()
+            }
+        }
+    }
+
+    /// Open and save dialogs go above the shelf, which floats over other windows.
+    private func present(_ dialog: NSSavePanel, then done: @escaping () -> Void) {
+        NSApp.activate() // so the shelf losing the keyboard to the dialog doesn't close it
+        dialog.level = NSWindow.Level(rawValue: panel.level.rawValue + 1)
+        dialog.begin { [self] response in
+            if response == .OK { done() }
+            panel.makeKeyAndOrderFront(nil)
+        }
     }
 
     private func show(byHover: Bool = false) {
@@ -172,10 +234,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 show(byHover: true)
             }
         }
-        if let global = NSEvent.addGlobalMonitorForEvents(matching: .mouseMoved, handler: { _ in MainActor.assumeIsolated(check) }) {
+        // Dragging a file to the notch opens it too, so the file can be dropped on the shelf.
+        if let global = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged], handler: { _ in MainActor.assumeIsolated(check) }) {
             mouseMonitors.append(global)
         }
-        if let local = NSEvent.addLocalMonitorForEvents(matching: .mouseMoved, handler: { event in check(); return event }) {
+        if let local = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged], handler: { event in check(); return event }) {
             mouseMonitors.append(local)
         }
     }
@@ -255,7 +318,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func replaceSelection() {
-        let text = controller.output
+        let text = controller.result
         guard !text.isEmpty else { return }
         guard Accessibility.isTrusted(prompt: true) else {
             Clipboard.copyPlain(text) // the user can still paste it themselves

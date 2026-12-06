@@ -126,7 +126,7 @@ private let lock: [NLLanguage] = [.english, .french]
     c.input = "Bonjour tout le monde"
     c.record = { _ in }
     var calls = 0
-    c.stream = { _, _, _, _ in
+    c.stream = { _, _, _, _, _ in
         calls += 1
         let first = calls == 1
         return AsyncThrowingStream { continuation in
@@ -145,7 +145,7 @@ private let lock: [NLLanguage] = [.english, .french]
     let c = TranslationController()
     c.input = "Bonjour tout le monde"
     c.record = { _ in }
-    c.stream = { _, _, _, _ in
+    c.stream = { _, _, _, _, _ in
         AsyncThrowingStream { $0.yield(.text("Hello every")); $0.finish(throwing: EngineError.cutOff) }
     }
     c.translate()
@@ -234,7 +234,7 @@ func liveProviders() async {
     c.input = "Bonjour tout le monde"
     var logged: [UsageRecord] = []
     c.record = { logged.append($0) }
-    c.stream = { _, _, _, _ in
+    c.stream = { _, _, _, _, _ in
         AsyncThrowingStream {
             $0.yield(.usage(Usage(input: 412)))
             $0.yield(.text("Hello everyone"))
@@ -271,7 +271,7 @@ func liveProviders() async {
         c.input = "Bonjour tout le monde"
         c.record = { _ in }
         var asked: [Provider] = []
-        c.stream = { route, _, _, _ in
+        c.stream = { route, _, _, _, _ in
             asked.append(route.provider)
             return AsyncThrowingStream { $0.finish(throwing: EngineError.unavailable("Too long")) }
         }
@@ -300,4 +300,62 @@ func liveProviders() async {
         Pref.register()
         #expect(defaults.string(forKey: key) == Provider.openRouter.rawValue)
     }
+}
+
+@Test func boxTablesGoToTheModelAsMarkdownAndComeBackAsBoxes() {
+    // As a terminal prints it, cut off before its bottom rule.
+    let box = """
+    Disk use:
+    ┌──────────────────────────────────┬────────┐
+    │                                  │  Size  │
+    ├──────────────────────────────────┼────────┤
+    │ Your files (home folder)         │ 395.0G │
+    ├──────────────────────────────────┼────────┤
+    │ /private (tmp 36G, var 14G)      │ 50.4G  │
+    ├──────────────────────────────────┼────────┤
+    │ System assets (iOS simulator     │ 16.7G  │
+    │ runtime 7.5G, etc.)              │        │
+    """
+    let md = TextTable.markdown(box)
+    #expect(md == """
+    Disk use:
+
+    |  | Size |
+    |---|---|
+    | Your files (home folder) | 395.0G |
+    | /private (tmp 36G, var 14G) | 50.4G |
+    | System assets (iOS simulator runtime 7.5G, etc.) | 16.7G |
+    """)
+    #expect(TextTable.markdown("+---+---+\n| a | b |\n+---+---+\n| 1 | 2 |\n+---+---+") == "| a | b |\n|---|---|\n| 1 | 2 |")
+    #expect(TextTable.markdown("No table | here\n- a list") == "No table | here\n- a list")
+
+    // The translation, longer and in another script, gets its columns sized to fit.
+    #expect(TextTable.boxes("Итог:\n\n|  | Размер |\n|---|---|\n| Ваши файлы | 395.0G |\n| a \\| b | 日本 |") == """
+    Итог:
+
+    ┌────────────┬────────┐
+    │            │ Размер │
+    ├────────────┼────────┤
+    │ Ваши файлы │ 395.0G │
+    ├────────────┼────────┤
+    │ a | b      │ 日本   │
+    └────────────┴────────┘
+    """)
+}
+
+@Test func tableWithAnEmptyFirstCellKeepsItsColumns() {
+    #expect(MarkdownRender.attributed("|  | Size |\n|---|---|\n| Files | 395G |").string == "\tSize\nFiles\t395G")
+}
+
+@Test func wideTablesFitTheCard() {
+    // A narrow column keeps its width; the wide one takes what's left.
+    #expect(MarkdownRender.fit([700, 60], into: 536) == [476, 60])
+    #expect(MarkdownRender.fit([100, 60], into: 536) == [100, 60])
+    // A long cell wraps inside its column; the size stays on the row's first line.
+    let md = "| Item | Size |\n|---|---|\n| one two three four five six seven eight nine ten | 16.7G |\n| Apps | 31.1G |"
+    let lines = MarkdownRender.attributed(md, width: 220).string.components(separatedBy: "\n")
+    #expect(lines.count > 3)
+    #expect(lines[1].hasPrefix("one") && lines[1].hasSuffix("\t16.7G"))
+    #expect(lines.dropFirst(2).dropLast().allSatisfy { !$0.contains("16.7G") && $0.hasSuffix("\t") })
+    #expect(lines.last == "Apps\t31.1G")
 }

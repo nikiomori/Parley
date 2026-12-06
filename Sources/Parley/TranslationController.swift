@@ -1,6 +1,12 @@
 import Foundation
 import NaturalLanguage
 import Observation
+import PDFKit
+#if os(macOS)
+import AppKit
+#else
+import UIKit
+#endif
 
 @Observable
 final class TranslationController {
@@ -15,6 +21,10 @@ final class TranslationController {
     var keepLabel = false
     var manualTarget: NLLanguage?
     var useQuality = false
+    /// What the text is: code, a formal document, slang… Steers the model's register.
+    var kind: TextKind = .general
+    /// The file the input was read from, for naming the saved translation.
+    var file: URL?
     /// Set when the fix is entering this provider's key.
     var keyProvider: Provider?
     /// ChatGPT plan states the result card shows in place of a translation.
@@ -40,10 +50,12 @@ final class TranslationController {
     /// The input as it was sent, and whether the Quality model was asked for.
     private(set) var translatedInput = ""
     private(set) var lastWasQuality = false
+    /// The input had box-drawn tables, sent as Markdown; the result draws them as boxes again.
+    private(set) var boxed = false
     @ObservationIgnored private var task: Task<Void, Never>?
-    /// The engine: route, text, from, to. Replaced in tests.
-    @ObservationIgnored var stream: (Route, String, String, String) -> AsyncThrowingStream<Piece, Error> = {
-        Engine.stream($0, text: $1, from: $2, to: $3)
+    /// The engine: route, text, from, to, hint. Replaced in tests.
+    @ObservationIgnored var stream: (Route, String, String, String, String) -> AsyncThrowingStream<Piece, Error> = {
+        Engine.stream($0, text: $1, from: $2, to: $3, hint: $4)
     }
     /// Where finished translations are counted for usage statistics. Replaced in tests.
     @ObservationIgnored var record: (UsageRecord) -> Void = UsageLog.add
@@ -60,6 +72,9 @@ final class TranslationController {
     }
 
     var canTranslate: Bool { !input.allSatisfy(\.isWhitespace) }
+
+    /// The translation to copy, paste or save: in the shape the input came in.
+    var result: String { boxed ? TextTable.boxes(output) : output }
 
     /// The translation on screen is of the text as it stands: copying comes next, not translating.
     var isTranslated: Bool { phase == .done && input == translatedInput }
@@ -78,8 +93,10 @@ final class TranslationController {
         let routes = UserDefaults.standard.bool(forKey: Pref.fallback) && backup != primary && !leavesMac ? [primary, backup] : [primary]
 
         let resolved = resolution
-        let text = input
-        translatedInput = text
+        let hint = kind.hint
+        translatedInput = input
+        let text = TextTable.markdown(input)
+        boxed = text != input
         lastWasQuality = useQuality
         let start = Date()
         output = ""
@@ -94,7 +111,7 @@ final class TranslationController {
                 var limited = false
                 var usage = Usage()
                 do {
-                    for try await piece in stream(route, text, resolved.from.englishName, resolved.to.englishName) {
+                    for try await piece in stream(route, text, resolved.from.englishName, resolved.to.englishName, hint) {
                         // A cancelled stream still hands over what it buffered; keep it out of the next translation.
                         guard !Task.isCancelled else { return }
                         switch piece {
@@ -172,9 +189,74 @@ final class TranslationController {
         }
     }
 
+    /// Puts a file's text in the input. Fails for files with no text to read.
+    func open(_ url: URL) {
+        do {
+            let text = try FileText.read(url)
+            stop()
+            input = text
+            output = ""
+            phase = .idle
+            file = url
+            if ["swift", "py", "js", "ts", "go", "rs", "java", "kt", "c", "cpp", "h", "rb", "sh", "json", "yaml", "yml", "strings", "xml"]
+                .contains(url.pathExtension.lowercased()) { kind = .code }
+        } catch {
+            phase = .failed(error.localizedDescription)
+        }
+    }
+
+    /// report.md translated into French saves as report.fr.md; text from a PDF or Word file as Markdown.
+    var saveName: String {
+        let code = resolution.to.rawValue
+        guard let file else { return "Translation.\(code).md" }
+        let ext = FileText.keepsExtension(file) ? file.pathExtension : "md"
+        return "\(file.deletingPathExtension().lastPathComponent).\(code).\(ext)"
+    }
+
     func stop() {
         task?.cancel()
         task = nil
         if phase == .streaming { phase = .stopped }
+    }
+}
+
+/// Text out of the files people translate: plain text and code, Markdown, subtitles, RTF, Word, HTML, PDF.
+enum FileText {
+    struct Unreadable: LocalizedError {
+        var name: String
+        var errorDescription: String? { "Parley can't read text from \(name)." }
+    }
+
+    struct TooLong: LocalizedError {
+        var name: String
+        var errorDescription: String? { "\(name) is too long to translate in one go. Split it into parts under 300,000 characters." }
+    }
+
+    /// Files whose text is saved back in their own format.
+    static func keepsExtension(_ url: URL) -> Bool {
+        !["pdf", "rtf", "rtfd", "doc", "docx", "odt", "html", "htm", "webarchive", ""].contains(url.pathExtension.lowercased())
+    }
+
+    static func read(_ url: URL) throws -> String {
+        // Files from the iPad's picker are outside the sandbox until asked for.
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        let name = url.lastPathComponent
+        let text: String
+        switch url.pathExtension.lowercased() {
+        case "pdf":
+            guard let string = PDFDocument(url: url)?.string else { throw Unreadable(name: name) }
+            text = string
+        case "rtf", "rtfd", "doc", "docx", "odt", "html", "htm", "webarchive":
+            text = try NSAttributedString(url: url, options: [:], documentAttributes: nil).string
+        default:
+            var encoding = String.Encoding.utf8
+            guard let string = try? String(contentsOf: url, usedEncoding: &encoding) else { throw Unreadable(name: name) }
+            text = string
+        }
+        // ponytail: one request per file; long files need splitting into chunks, translated in turn.
+        guard text.count <= 300_000 else { throw TooLong(name: name) }
+        guard !text.allSatisfy(\.isWhitespace) else { throw Unreadable(name: name) }
+        return text
     }
 }
